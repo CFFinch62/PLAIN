@@ -20,6 +20,7 @@ go.work
 # Build output
 /plain
 /bin/
+/build/
 /dist/
 /releases/
 
