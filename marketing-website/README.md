@@ -18,7 +18,8 @@ marketing-website/
 ├── examples.html           # Code examples
 ├── css/
 │   └── styles.css         # All styles
-├── js/                    # JavaScript (if needed)
+├── js/
+│   └── site.js            # Mobile menu button
 ├── images/                # Images and assets
 └── docs/                  # Documentation links
 ```
@@ -62,18 +63,20 @@ marketing-website/
 ## Design
 
 The website uses a clean, modern design with:
-- Purple gradient hero sections
+- Dark hero, page-header and call-to-action bands with a teal glow
 - Card-based layouts
 - Syntax-highlighted code examples
-- Responsive design for mobile/tablet/desktop
+- Responsive design from 320px phones to ultrawide monitors, with a menu button below 860px
+- Light and dark themes, chosen from the visitor's system setting
 - Clear typography and spacing
 
 ## Color Scheme
 
-- Primary: Blue (#2563eb)
-- Secondary: Green (#10b981)
+- Brand: Teal (#0f766e)
+- Success: Green (#059669)
 - Accent: Amber (#f59e0b)
-- Code background: Dark slate (#1e293b)
+- Code background: Dark slate (#0f172a)
+- All colours are set in the `theme` and `Design tokens` blocks at the top of `css/styles.css`
 - Syntax highlighting: Pink, green, yellow, blue
 
 ## Running Locally
