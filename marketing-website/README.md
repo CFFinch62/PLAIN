@@ -28,6 +28,7 @@ marketing-website/
 
 ### Home (index.html)
 - Hero section with code example
+- What's new in the current release (update the hero pill and this section for each release)
 - Why PLAIN?
 - Philosophy overview
 - Code comparison
@@ -45,8 +46,8 @@ marketing-website/
 - Module system
 
 ### Getting Started (getting-started.html)
-- Prerequisites
-- Installation instructions
+- Download links for the current Linux packages (update the version in the links for each release)
+- Building from source: prerequisites and steps
 - First program tutorial
 - Quick tips
 - Common issues

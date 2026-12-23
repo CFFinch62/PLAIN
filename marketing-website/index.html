@@ -8,7 +8,7 @@
     <meta name="description"
         content="PLAIN is a programming language designed to be approachable without sacrificing competence. Clear thinking over clever syntax.">
     <meta name="theme-color" content="#07110f">
-    <link rel="stylesheet" href="css/styles.css?v=2">
+    <link rel="stylesheet" href="css/styles.css?v=3">
     <script>document.documentElement.classList.add('js')</script>
 </head>
 
@@ -33,6 +33,7 @@
     <header class="hero">
         <div class="container">
             <div class="hero-content">
+                <a class="release-pill" href="#whats-new"><span class="release-pill-tag">New</span>PLAIN v1.0.1 is out <span aria-hidden="true">→</span></a>
                 <h1 class="hero-title">Programming That's <span class="highlight">Able, Intuitive, and Natural</span>
                 </h1>
                 <p class="hero-subtitle">A programming language designed for clarity without sacrificing capability</p>
@@ -58,6 +59,45 @@
             </div>
         </div>
     </header>
+
+    <section class="release-news alternate" id="whats-new">
+        <div class="container">
+            <h2 class="section-title">What's New in v1.0.1</h2>
+            <p class="section-subtitle">Released December 23, 2026. A converter that handles real programs, and fixes
+                to file and network reading.</p>
+
+            <div class="release-grid">
+                <div class="feature-card">
+                    <div class="feature-icon">🔄</div>
+                    <h3>Python ↔ PLAIN Converter</h3>
+                    <p>Every built-in now converts, including text graphics, timers, files, network and serial
+                        I/O. Converted Python runs on its own and prints exactly what the PLAIN program prints.</p>
+                </div>
+
+                <div class="feature-card">
+                    <div class="feature-icon">🔤</div>
+                    <h3>Text Stays Text</h3>
+                    <p><code>to_string()</code> no longer turns text like <code>"FF"</code> into something else.
+                        Decode on purpose with the new <code>from_hex()</code> and <code>from_bin()</code>.</p>
+                </div>
+
+                <div class="feature-card">
+                    <div class="feature-icon">🛠️</div>
+                    <h3>Reading Fixes</h3>
+                    <p><code>read_line()</code> and <code>net_read_line()</code> no longer lose the data that
+                        follows, and closing a network listener no longer stops the program.</p>
+                </div>
+            </div>
+
+            <div class="release-actions">
+                <a href="getting-started.html#download" class="btn btn-primary">Download for Linux</a>
+                <a href="https://github.com/CFFinch62/PLAIN/releases/tag/v1.0.1" class="btn btn-secondary">Read the Release Notes</a>
+            </div>
+            <p class="release-meta">Packages for 64-bit Linux (<code>.deb</code> and <code>.tar.gz</code>). On macOS
+                and Windows, v1.0.0 is still the latest package, or
+                <a href="getting-started.html#build-from-source">build from source</a>.</p>
+        </div>
+    </section>
 
     <section class="why-plain">
         <div class="container">
