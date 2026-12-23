@@ -881,11 +881,12 @@ task SafeRead using (filename)
     handle err as string
         if err == FILE_NOT_FOUND
             deliver ""
-        else if err == PERMISSION_DENIED
-            log("Access issue")
-            deliver ""
         else
-            abort err
+            if err == PERMISSION_DENIED
+                log("Access issue")
+                deliver ""
+            else
+                abort err
 ```
 
 ### No Re-throwing
