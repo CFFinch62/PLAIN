@@ -554,9 +554,12 @@ func GetBuiltins() map[string]*BuiltinValue {
 					if len(arg.Val) == 0 {
 						return NewString("")
 					}
-					parts := make([]string, len(arg.Val))
-					for i, ch := range arg.Val {
-						parts[i] = fmt.Sprintf("%08b", ch)
+					// One group per character. (Indexing by byte position
+					// left an empty group, and so an extra space, after
+					// every character that takes more than one byte.)
+					parts := make([]string, 0, len(arg.Val))
+					for _, ch := range arg.Val {
+						parts = append(parts, fmt.Sprintf("%08b", ch))
 					}
 					return NewString(strings.Join(parts, " "))
 				default:
@@ -585,9 +588,12 @@ func GetBuiltins() map[string]*BuiltinValue {
 					if len(arg.Val) == 0 {
 						return NewString("")
 					}
-					parts := make([]string, len(arg.Val))
-					for i, ch := range arg.Val {
-						parts[i] = fmt.Sprintf("%02X", ch)
+					// One group per character. (Indexing by byte position
+					// left an empty group, and so an extra space, after
+					// every character that takes more than one byte.)
+					parts := make([]string, 0, len(arg.Val))
+					for _, ch := range arg.Val {
+						parts = append(parts, fmt.Sprintf("%02X", ch))
 					}
 					return NewString(strings.Join(parts, " "))
 				default:

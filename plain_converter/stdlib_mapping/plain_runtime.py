@@ -92,13 +92,9 @@ def _plain_digits(value, name, base, width):
         digits = format(abs(value), "X" if base == 16 else "b")
         return "-" + digits if value < 0 else digits
     if isinstance(value, str):
-        # One group per character, placed as PLAIN places them: a character
-        # that takes several bytes leaves empty groups after it.
-        parts = []
-        for char in value:
-            parts.append(format(ord(char), f"0{width}{'X' if base == 16 else 'b'}"))
-            parts.extend([""] * (len(char.encode("utf-8")) - 1))
-        return " ".join(parts)
+        # One group per character
+        spec = f"0{width}{'X' if base == 16 else 'b'}"
+        return " ".join(format(ord(char), spec) for char in value)
     raise Exception(f"{name}() argument must be an integer, boolean, or string")
 
 

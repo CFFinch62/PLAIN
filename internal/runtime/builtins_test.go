@@ -805,3 +805,25 @@ func TestFromHexAndFromBin(t *testing.T) {
 		t.Error("from_bin(\"0102\") should return an error")
 	}
 }
+
+// to_hex() and to_bin() write one group per character, with single spaces
+// between them, whatever the characters are.
+func TestToHexAndToBinSpacing(t *testing.T) {
+	builtins := GetBuiltins()
+	cases := []struct {
+		name, input, want string
+	}{
+		{"to_hex", "Hi", "48 69"},
+		{"to_hex", "café!", "63 61 66 E9 21"},
+		{"to_hex", "é", "E9"},
+		{"to_hex", "€5", "20AC 35"},
+		{"to_bin", "Hi", "01001000 01101001"},
+		{"to_bin", "é!", "11101001 00100001"},
+		{"to_hex", "", ""},
+	}
+	for _, c := range cases {
+		if got := builtins[c.name].Fn(NewString(c.input)).String(); got != c.want {
+			t.Errorf("%s(%q) = %q, want %q", c.name, c.input, got, c.want)
+		}
+	}
+}

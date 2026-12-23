@@ -315,10 +315,12 @@ class TestPlainToPython(unittest.TestCase):
         code = to_python(
             'display(to_hex(255), to_hex(-42), to_hex(true), to_hex("Hi"))\n'
             'display(to_bin(5), to_bin(-5), to_bin(false), to_bin("Hi"))\n'
-            'display(from_hex(to_hex("café")), from_bin(to_bin("café")))\n')
+            'display(from_hex(to_hex("café")), from_bin(to_bin("café")))\n'
+            'display(to_hex("café!"), to_bin("é!"))\n')
         self.assertEqual(
             run_python(code),
-            'FF -2A 1 48 69\n101 -101 0 01001000 01101001\ncafé café\n')
+            'FF -2A 1 48 69\n101 -101 0 01001000 01101001\ncafé café\n'
+            '63 61 66 E9 21 11101001 00100001\n')
 
     def test_remove_from_table(self):
         code = to_python(
