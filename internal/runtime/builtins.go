@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 func init() {
@@ -486,18 +487,23 @@ func GetBuiltins() map[string]*BuiltinValue {
 				if len(args) != 1 {
 					return NewError("to_string() takes exactly 1 argument")
 				}
-				// Auto-detect binary/hex byte sequences when input is a string
-				if strVal, ok := args[0].(*StringValue); ok {
-					s := strVal.Val
-					if decoded, ok := decodeBinaryBytes(s); ok {
-						return NewString(decoded)
-					}
-					if decoded, ok := decodeHexBytes(s); ok {
-						return NewString(decoded)
-					}
-					return NewString(s)
-				}
+				// Text is returned exactly as given. (It used to be decoded
+				// when it looked like hex or binary bytes, which turned
+				// ordinary text such as "FF" or "12" into a single odd
+				// character; from_hex() and from_bin() do that job now.)
 				return NewString(args[0].String())
+			},
+		},
+		"from_hex": {
+			Name: "from_hex",
+			Fn: func(args ...Value) Value {
+				return decodeCharCodes("from_hex", 16, "hex", args)
+			},
+		},
+		"from_bin": {
+			Name: "from_bin",
+			Fn: func(args ...Value) Value {
+				return decodeCharCodes("from_bin", 2, "binary", args)
 			},
 		},
 		"to_bool": {
@@ -2389,52 +2395,25 @@ func toFloat64(v Value) *float64 {
 	}
 }
 
-// decodeBinaryBytes checks if a string is space-separated 8-digit binary bytes
-// and decodes them to the corresponding text string.
-func decodeBinaryBytes(s string) (string, bool) {
-	if len(s) == 0 {
-		return "", false
+// decodeCharCodes turns space-separated character codes written in the
+// given base back into text: the reverse of to_hex() and to_bin() on a string.
+func decodeCharCodes(name string, base int, kind string, args []Value) Value {
+	if len(args) != 1 {
+		return NewError("%s() takes exactly 1 argument", name)
 	}
-	parts := strings.Split(s, " ")
-	if len(parts) < 1 {
-		return "", false
+	text, ok := args[0].(*StringValue)
+	if !ok {
+		return NewError("%s() argument must be a string", name)
 	}
-	var result []byte
-	for _, part := range parts {
-		if len(part) != 8 {
-			return "", false
+	var result strings.Builder
+	for _, part := range strings.Fields(text.Val) {
+		code, err := strconv.ParseUint(part, base, 32)
+		if err != nil || code > unicode.MaxRune {
+			return NewError("%s() cannot read \"%s\" as a %s character code", name, part, kind)
 		}
-		val, err := strconv.ParseUint(part, 2, 8)
-		if err != nil {
-			return "", false
-		}
-		result = append(result, byte(val))
+		result.WriteRune(rune(code))
 	}
-	return string(result), true
-}
-
-// decodeHexBytes checks if a string is space-separated 2-digit hex bytes
-// and decodes them to the corresponding text string.
-func decodeHexBytes(s string) (string, bool) {
-	if len(s) == 0 {
-		return "", false
-	}
-	parts := strings.Split(s, " ")
-	if len(parts) < 1 {
-		return "", false
-	}
-	var result []byte
-	for _, part := range parts {
-		if len(part) != 2 {
-			return "", false
-		}
-		val, err := strconv.ParseUint(part, 16, 8)
-		if err != nil {
-			return "", false
-		}
-		result = append(result, byte(val))
-	}
-	return string(result), true
+	return NewString(result.String())
 }
 
 // Helper function to compare two values

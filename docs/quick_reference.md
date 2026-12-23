@@ -363,6 +363,7 @@ has_key(tbl, key) remove(tbl, key)
 ### Type Conversion
 ```
 to_string(v) to_int(v) to_float(v) to_bool(v) to_bin(v) to_hex(v)
+from_hex(text) from_bin(text)      rem: "48 69" → "Hi"  (reverse of to_hex/to_bin on text)
 ```
 
 ### Type Checking

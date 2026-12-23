@@ -969,7 +969,8 @@ class PlainToPythonConverter:
         if isinstance(expr, CallExpression) and isinstance(expr.function, Identifier):
             return expr.function.value in (
                 "to_string", "upper", "lower", "trim", "join", "substring",
-                "replace", "chr", "to_bin", "to_hex", "get", "read_file",
+                "replace", "chr", "to_bin", "to_hex", "from_hex", "from_bin", "get",
+                "read_file",
             )
         return False
 

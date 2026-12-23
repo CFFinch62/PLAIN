@@ -599,6 +599,7 @@ var str = to_string(42)        rem: Any → String
 var b = to_bool(1)             rem: Any → Boolean
 var bin = to_bin(255)           rem: Integer/String/Boolean → Binary string ("11111111")
 var hex = to_hex(255)           rem: Integer/String/Boolean → Hex string ("FF")
+var text = from_hex("48 69")    rem: Hex character codes → String ("Hi"); from_bin() does the same for binary
 var fromBin = to_int("0b1010")  rem: Binary string → Integer (10)
 var fromHex = to_int("0xFF")    rem: Hex string → Integer (255)
 

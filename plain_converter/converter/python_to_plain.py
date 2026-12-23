@@ -160,6 +160,10 @@ class PythonToPlainConverter:
 
         lines.extend(body_lines)
 
+        # Leading blank lines are left where a helper block was removed
+        while lines and not lines[0].strip():
+            lines.pop(0)
+
         self.result.code = format_output('\n'.join(lines))
 
         # Warn about overly long lines

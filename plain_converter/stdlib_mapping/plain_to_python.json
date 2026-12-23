@@ -42,14 +42,24 @@
             "import_required": null
         },
         "to_bin": {
-            "python_name": "bin",
-            "call_style": "function",
-            "import_required": null
+            "python_name": "plain_to_bin",
+            "call_style": "runtime",
+            "notes": "Python's bin() adds a prefix, writes lower case and rejects text"
         },
         "to_hex": {
-            "python_name": "hex",
-            "call_style": "function",
-            "import_required": null
+            "python_name": "plain_to_hex",
+            "call_style": "runtime",
+            "notes": "Python's hex() adds a prefix, writes lower case and rejects text"
+        },
+        "from_hex": {
+            "python_name": "plain_from_hex",
+            "call_style": "runtime",
+            "notes": "Character codes back to text"
+        },
+        "from_bin": {
+            "python_name": "plain_from_bin",
+            "call_style": "runtime",
+            "notes": "Character codes back to text"
         }
     },
     "type_checking": {

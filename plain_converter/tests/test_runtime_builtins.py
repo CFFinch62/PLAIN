@@ -305,6 +305,21 @@ class TestPlainToPython(unittest.TestCase):
             '    display(count, flag)\n')
         self.assertIn('plain_display(count, flag)', code)
 
+    def test_from_hex_and_from_bin(self):
+        code = to_python(
+            'display(from_hex("48 69"), from_bin("01001000 01101001"))\n'
+            'display(to_string("FF"))\n')
+        self.assertEqual(run_python(code), 'Hi Hi\nFF\n')
+
+    def test_to_hex_and_to_bin_match_plain(self):
+        code = to_python(
+            'display(to_hex(255), to_hex(-42), to_hex(true), to_hex("Hi"))\n'
+            'display(to_bin(5), to_bin(-5), to_bin(false), to_bin("Hi"))\n'
+            'display(from_hex(to_hex("café")), from_bin(to_bin("café")))\n')
+        self.assertEqual(
+            run_python(code),
+            'FF -2A 1 48 69\n101 -101 0 01001000 01101001\ncafé café\n')
+
     def test_remove_from_table(self):
         code = to_python(
             'var t = {"a": 1, "b": 2}\nremove(t, "b")\n'

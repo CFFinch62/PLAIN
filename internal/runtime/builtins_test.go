@@ -747,3 +747,61 @@ func TestArgumentErrors(t *testing.T) {
 		t.Error("upper(42) should return error")
 	}
 }
+
+// to_string() must hand text back unchanged, even when it happens to look
+// like hex or binary digits. (It used to decode such text, so "FF" came
+// back as the single byte 255.)
+func TestToStringLeavesTextAlone(t *testing.T) {
+	fn := GetBuiltins()["to_string"].Fn
+	for _, text := range []string{"FF", "12", "42", "AB CD", "48 69", "01001000 01101001", "11111111", "hello", ""} {
+		if got := fn(NewString(text)).String(); got != text {
+			t.Errorf("to_string(%q) = %q, want it unchanged", text, got)
+		}
+	}
+	if got := fn(NewInteger(42)).String(); got != "42" {
+		t.Errorf("to_string(42) = %q, want \"42\"", got)
+	}
+}
+
+func TestFromHexAndFromBin(t *testing.T) {
+	builtins := GetBuiltins()
+	cases := []struct {
+		name, input, want string
+	}{
+		{"from_hex", "48 69", "Hi"},
+		{"from_hex", "48  65 6c 6C 6f", "Hello"},
+		{"from_hex", "FF", "ÿ"},
+		{"from_hex", "", ""},
+		{"from_bin", "01001000 01101001", "Hi"},
+		{"from_bin", "1000001", "A"},
+		{"from_bin", "", ""},
+	}
+	for _, c := range cases {
+		if got := builtins[c.name].Fn(NewString(c.input)).String(); got != c.want {
+			t.Errorf("%s(%q) = %q, want %q", c.name, c.input, got, c.want)
+		}
+	}
+
+	// The reverse of to_hex() / to_bin(), including non-ASCII text
+	for _, text := range []string{"Hello, PLAIN!", "café", "FF"} {
+		hex := builtins["to_hex"].Fn(NewString(text))
+		if got := builtins["from_hex"].Fn(hex).String(); got != text {
+			t.Errorf("from_hex(to_hex(%q)) = %q", text, got)
+		}
+		bin := builtins["to_bin"].Fn(NewString(text))
+		if got := builtins["from_bin"].Fn(bin).String(); got != text {
+			t.Errorf("from_bin(to_bin(%q)) = %q", text, got)
+		}
+	}
+
+	// Errors
+	bad := [][]Value{{NewString("48 ZZ")}, {NewInteger(48)}, {}}
+	for _, args := range bad {
+		if _, ok := builtins["from_hex"].Fn(args...).(*ErrorValue); !ok {
+			t.Errorf("from_hex(%v) should return an error", args)
+		}
+	}
+	if _, ok := builtins["from_bin"].Fn(NewString("0102")).(*ErrorValue); !ok {
+		t.Error("from_bin(\"0102\") should return an error")
+	}
+}

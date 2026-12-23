@@ -354,23 +354,19 @@ display(to_float("3.14"))   rem: 3.14
 
 ### `to_string(value)`
 
-Converts any value to its string representation. When given a string, auto-detects binary or hex byte sequences and decodes them to text.
+Converts any value to its string representation. A string is returned unchanged.
 
 ```plain
 display(to_string(42))                        rem: "42"
 display(to_string(true))                      rem: "true"
 display(to_string([1, 2]))                    rem: "[1, 2]"
-display(to_string("01001000 01101001"))        rem: "Hi" (binary bytes decoded)
-display(to_string("48 69"))                    rem: "Hi" (hex bytes decoded)
-display(to_string("hello"))                    rem: "hello" (not a byte pattern, unchanged)
+display(to_string("hello"))                   rem: "hello"
+display(to_string("FF"))                      rem: "FF"
 ```
 
 **Accepts:** Any type.
 
-**Auto-detection rules (string input only):**
-- Binary bytes: space-separated groups of exactly 8 digits of `0`/`1`
-- Hex bytes: space-separated groups of exactly 2 hex digits
-- If neither pattern matches, the string is returned unchanged
+> **Changed:** `to_string()` used to decode a string that looked like hex or binary bytes, so `to_string("48 69")` gave `"Hi"`. That also turned ordinary text such as `"FF"` or `"12"` into a single odd character. Use [`from_hex()`](#from_hextext) and [`from_bin()`](#from_bintext) to decode instead.
 
 ---
 
@@ -433,6 +429,38 @@ display(to_hex("Hi"))        rem: "48 69"
 - Booleans: `true` → `"1"`, `false` → `"0"`
 - Strings: each character becomes its 2-digit uppercase hex representation, space-separated
 - Floats, lists, tables, and other types produce an error
+
+---
+
+### `from_hex(text)`
+
+Turns space-separated hexadecimal character codes back into text. The reverse of `to_hex()` on a string.
+
+```plain
+display(from_hex("48 69"))           rem: "Hi"
+display(from_hex("48 65 6C 6C 6F"))  rem: "Hello"
+display(from_hex(to_hex("PLAIN")))   rem: "PLAIN"
+display(from_hex(""))                rem: ""
+```
+
+**Accepts:** A string. Upper- and lower-case digits both work.
+
+**Errors:** If the argument is not a string, or a group is not a hexadecimal number (`from_hex("48 ZZ")`).
+
+---
+
+### `from_bin(text)`
+
+Turns space-separated binary character codes back into text. The reverse of `to_bin()` on a string.
+
+```plain
+display(from_bin("01001000 01101001"))  rem: "Hi"
+display(from_bin(to_bin("PLAIN")))      rem: "PLAIN"
+```
+
+**Accepts:** A string.
+
+**Errors:** If the argument is not a string, or a group contains anything but `0` and `1`.
 
 ---
 

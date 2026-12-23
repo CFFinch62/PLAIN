@@ -84,6 +84,58 @@ def plain_display(*values):
     print(" ".join(plain_str(value) for value in values))
 
 
+def _plain_digits(value, name, base, width):
+    """Shared by to_hex() and to_bin()."""
+    if isinstance(value, bool):
+        return "1" if value else "0"
+    if isinstance(value, int):
+        digits = format(abs(value), "X" if base == 16 else "b")
+        return "-" + digits if value < 0 else digits
+    if isinstance(value, str):
+        # One group per character, placed as PLAIN places them: a character
+        # that takes several bytes leaves empty groups after it.
+        parts = []
+        for char in value:
+            parts.append(format(ord(char), f"0{width}{'X' if base == 16 else 'b'}"))
+            parts.extend([""] * (len(char.encode("utf-8")) - 1))
+        return " ".join(parts)
+    raise Exception(f"{name}() argument must be an integer, boolean, or string")
+
+
+def plain_to_hex(value):
+    """to_hex(value): 255 -> "FF", "Hi" -> "48 69"."""
+    return _plain_digits(value, "to_hex", 16, 2)
+
+
+def plain_to_bin(value):
+    """to_bin(value): 5 -> "101", "Hi" -> "01001000 01101001"."""
+    return _plain_digits(value, "to_bin", 2, 8)
+
+
+def _plain_from_codes(text, name, base, kind):
+    """Shared by from_hex() and from_bin()."""
+    if not isinstance(text, str):
+        raise Exception(f"{name}() argument must be a string")
+    chars = []
+    for part in text.split():
+        try:
+            chars.append(chr(int(part, base)))
+        except (ValueError, OverflowError):
+            raise Exception(
+                f'{name}() cannot read "{part}" as a {kind} character code') from None
+    return "".join(chars)
+
+
+def plain_from_hex(text):
+    """from_hex(text): "48 69" -> "Hi"."""
+    return _plain_from_codes(text, "from_hex", 16, "hex")
+
+
+def plain_from_bin(text):
+    """from_bin(text): "01001000 01101001" -> "Hi"."""
+    return _plain_from_codes(text, "from_bin", 2, "binary")
+
+
 def plain_remove(collection, item):
     """remove(list, value) or remove(table, key)."""
     if isinstance(collection, dict):

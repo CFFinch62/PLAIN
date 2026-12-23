@@ -156,7 +156,7 @@ var zero = 0
 
 **Range:** approximately -9.2 × 10¹⁸ to 9.2 × 10¹⁸
 
-**Binary and hex string conversion:** Integers can be converted to binary or hexadecimal string representations using `to_bin()` and `to_hex()`. The `to_int()` function recognizes `0b` (binary) and `0x` (hex) prefixed strings for reverse conversion. See [STDLIB.md](STDLIB.md#3-type-conversion) for details.
+**Binary and hex string conversion:** Integers can be converted to binary or hexadecimal string representations using `to_bin()` and `to_hex()`. The `to_int()` function recognizes `0b` (binary) and `0x` (hex) prefixed strings for reverse conversion. Text converted with `to_hex()` or `to_bin()` is turned back with `from_hex()` and `from_bin()`. See [STDLIB.md](STDLIB.md#3-type-conversion) for details.
 
 ### 2.2 Float
 
