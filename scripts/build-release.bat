@@ -16,7 +16,7 @@ cd /d "%SCRIPT_DIR%\.."
 echo.
 echo Building Interpreter...
 echo   - plain.exe...
-go build -ldflags="-s -w" -o plain.exe cmd/plain/main.go
+go build -ldflags="-s -w -X plain/internal/version.Version=%VERSION%" -o plain.exe cmd/plain/main.go
 if %errorlevel% neq 0 (
     echo Error: Failed to build interpreter.
     exit /b %errorlevel%

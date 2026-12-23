@@ -11,12 +11,12 @@ import (
 	"plain/internal/lexer"
 	"plain/internal/parser"
 	"plain/internal/runtime"
+	"plain/internal/version"
 )
 
 const (
 	PROMPT   = "plain> "
 	CONTINUE = "  ...> "
-	VERSION  = "0.1.0"
 )
 
 // REPL represents the Read-Eval-Print Loop
@@ -80,7 +80,7 @@ func (r *REPL) Start() {
 
 // printWelcome displays the welcome message
 func (r *REPL) printWelcome() {
-	fmt.Fprintf(r.out, "PLAIN Language REPL v%s\n", VERSION)
+	fmt.Fprintf(r.out, "PLAIN Language REPL v%s\n", version.Version)
 	fmt.Fprintln(r.out, "Type :help for commands, :quit to exit")
 	fmt.Fprintln(r.out, "")
 }

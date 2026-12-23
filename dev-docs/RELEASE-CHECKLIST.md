@@ -33,7 +33,8 @@ Quick reference checklist for releasing PLAIN to the world.
 ## Build & Package (1 week before)
 
 ### Interpreter
-- [ ] Run build script: `./scripts/build-release.sh 1.0.1`
+- [ ] Set the new version in `plain_ide/__init__.py` and `internal/version/version.go`
+- [ ] Run build script: `./scripts/build-release.sh 1.0.1` (this also stamps the version into the interpreter; check with `./plain --version`)
 - [ ] Verify binaries work on:
   - [ ] Linux (Ubuntu/Debian)
   - [ ] macOS (Intel)

@@ -10,6 +10,7 @@ import (
 	"plain/internal/repl"
 	"plain/internal/runtime"
 	"plain/internal/token"
+	"plain/internal/version"
 	"strconv"
 	"strings"
 )
@@ -60,6 +61,12 @@ func main() {
 	// Check for -help flag
 	if os.Args[1] == "-help" || os.Args[1] == "-h" || os.Args[1] == "--help" {
 		printUsage()
+		return
+	}
+
+	// Check for --version flag
+	if os.Args[1] == "--version" || os.Args[1] == "-version" || os.Args[1] == "-v" {
+		fmt.Printf("PLAIN %s\n", version.Version)
 		return
 	}
 
@@ -134,6 +141,7 @@ func printUsage() {
 	fmt.Println("  plain -parse <file.plain>      Show AST (parser output)")
 	fmt.Println("  plain -analyze <file.plain>    Run semantic analysis")
 	fmt.Println("  plain --debug <file.plain>     Run in debug mode (for IDE integration)")
+	fmt.Println("  plain --version, -v            Show the PLAIN version")
 	fmt.Println("  plain -help, -h                Show this help message")
 	fmt.Println("")
 	fmt.Println("Global options:")

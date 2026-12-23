@@ -96,7 +96,7 @@ cd PLAIN
 go build -o plain ./cmd/plain/
 
 # Verify it works
-./plain -help
+./plain --version
 
 # (Optional) Build the IDE
 pip install PyQt6
@@ -105,9 +105,13 @@ pip install PyQt6
 ### Verifying Your Installation
 
 ```bash
+# Check the version
+./plain --version
+# You should see: "PLAIN 1.0.1"
+
 # Start the REPL
 ./plain
-# You should see: "PLAIN Language REPL v0.1"
+# You should see: "PLAIN Language REPL v1.0.1"
 # Type :quit to exit
 
 # Run a program
@@ -173,7 +177,7 @@ go run ./cmd/plain/
 ### Example Session
 
 ```
-PLAIN Language REPL v0.1
+PLAIN Language REPL v1.0.1
 Type :help for commands, :quit to exit
 
 >>> var x = 42
@@ -320,6 +324,7 @@ Usage:
   plain -parse <file.plain>          Show AST (parser output)
   plain -analyze <file.plain>        Run semantic analysis
   plain --debug <file.plain>         Run in debug mode
+  plain --version, -v                Show the PLAIN version
   plain -help, -h                    Show help message
 
 Global options:

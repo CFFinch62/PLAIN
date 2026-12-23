@@ -29,7 +29,7 @@ fi
 echo ""
 echo "Building Interpreter..."
 echo "  → ${INTERPRETER_NAME}..."
-go build -ldflags="-s -w" -o "${INTERPRETER_NAME}" cmd/plain/main.go
+go build -ldflags="-s -w -X plain/internal/version.Version=${VERSION}" -o "${INTERPRETER_NAME}" cmd/plain/main.go
 
 if [ ! -f "${INTERPRETER_NAME}" ]; then
     echo "Error: Failed to build interpreter."
