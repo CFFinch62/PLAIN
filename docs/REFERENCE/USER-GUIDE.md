@@ -1166,19 +1166,19 @@ There are three ways to use the converter:
 
 ```bash
 # Convert a Python file to PLAIN
-python3 -m plain_converter p2p script.py -o script.plain
+python3 -m plain_converter py2plain script.py -o script.plain
 
 # Convert a PLAIN file to Python
 python3 -m plain_converter plain2py program.plain -o program.py
 
 # Convert to stdout (no -o flag)
-python3 -m plain_converter p2p script.py
+python3 -m plain_converter py2plain script.py
 
 # Batch convert a directory
-python3 -m plain_converter p2p src/ -o plain_src/ --recursive
+python3 -m plain_converter py2plain src/ -o plain_src/ --recursive
 
 # Dry run (show what would be converted without writing)
-python3 -m plain_converter p2p src/ -o plain_src/ -r --dry-run
+python3 -m plain_converter py2plain src/ -o plain_src/ -r --dry-run
 ```
 
 **2. Graphical Interface (GUI):**
@@ -1200,21 +1200,46 @@ Use **Tools → Convert File** (or press `Ctrl+Shift+C`). The IDE auto-detects t
 | `def func(params)` | `task Func with/using (params)` |
 | `return value` | `deliver value` |
 | `x = 5` (first use) | `var x = 5` |
-| `if/elif/else` | `if/else` or `choose/choice/default` |
+| `if/elif/else` | `if` nested inside `else` (PLAIN has no `else if`), or `choose true` with `--prefer-choose` |
 | `for i in range(n)` | `loop i from 0 to n-1` |
+| `for i in range(10, 0, -1)` | `loop i from 10 to 1 step -1` |
 | `for item in list` | `loop item in list` |
 | `while cond` | `loop cond` |
 | `break` / `continue` | `exit` / `continue` |
 | `try/except/finally` | `attempt/handle/ensure` |
+| `except Exception as e` | `handle e` (`e` holds the error message) |
 | `raise Exception(msg)` | `abort msg` |
 | `# comment` | `rem: comment` |
 | `"""docstring"""` | `note: ...` |
 | `f"Hello {name}"` | `v"Hello {name}"` |
 | `str1 + str2` | `str1 & str2` |
+| `"Age: " + str(age)` | `"Age: " & age` (going to Python, `str()` is added for you) |
+| `x += 1`, `s += "text"` | `x += 1`, `s &= "text"` |
+| `x ** 2`, `x // 2` | `x ** 2`, `x // 2` |
+| `len(x)` | `len(x)` |
+| `isinstance(x, int)` | `is_int(x)` |
+| `s[2:5]` | `substring(s, 2, 5)` (strings only) |
+| `items[-1]` | `items[len(items) - 1]` |
 | `@dataclass class X` | `record X:` |
+| `Person(name="Al", age=3)` | `Person(name: "Al", age: 3)` |
 | `True/False/None` | `true/false/null` |
 | `print(x)` | `display(x)` |
 | `import x` / `from x import y` | `use:` block |
+| `time.sleep(0.5)` | `sleep(500)` |
+| `if __name__ == "__main__": main()` | *(dropped — PLAIN runs `Main` by itself)* |
+
+### How Differences Between the Languages Are Handled
+
+The two languages disagree in a few places. The converter adjusts the code so the converted program still does the same thing:
+
+- **Grouping.** Parentheses are added or removed so the calculation comes out the same. PLAIN and Python do not rank every operator alike: in PLAIN `not a == b` means `(not a) == b`, `-2 ** 2` is `4`, and `&` is applied after `+`. So PLAIN's `-2 ** 2` becomes `(-2) ** 2` in Python, and Python's `not a == b` becomes `not (a == b)` in PLAIN.
+- **Where a variable lives.** A Python variable lasts for the whole function. A PLAIN variable lasts only inside the block (`if`, `loop`, `attempt`) that declares it. When Python code sets a variable inside a block and uses it afterwards, the converter declares it first with `var name = null` just above that block.
+- **Changing a top-level variable.** A PLAIN task can assign to a variable declared outside any task. Python needs a `global` line for that, so the converter adds one.
+- **Constants.** `fxd limit as integer = 10` becomes `LIMIT: Final[int] = 10`, and every use of `limit` is renamed to match.
+- **Reserved words.** A name that is a keyword in the other language gets a trailing underscore: PLAIN `var class` becomes `class_`, and Python `step` becomes `step_`.
+- **Error handlers.** `handle "text"` clauses become one `except` block that checks which text the message contains. If no clause matches, the error is raised again, as in PLAIN.
+- **Table fields.** `person.age` on a table becomes `person["age"]`.
+- **Comments.** A `rem:` at the end of a code line is moved to the line above it. Comments inside a multi-line list or table are dropped.
 
 ### CLI Options
 
@@ -1228,18 +1253,33 @@ Use **Tools → Convert File** (or press `Ctrl+Shift+C`). The IDE auto-detects t
 | `--stats` | Show conversion statistics |
 | `--strict` | Fail on unsupported features |
 | `--add-type-prefixes` | Add PLAIN type prefixes to variable names |
+| `--prefer-choose` | Turn `if/elif` chains of 3 or more branches into `choose true` |
+| `--overwrite` | Replace an output file that already exists |
+| `--no-warnings` | Hide conversion warnings |
 | `--gui` | Launch graphical interface |
 
 ### Limitations
 
-- **Lambdas** — PLAIN has no lambdas; converted to a warning
-- **List/dict comprehensions** — Converted to explicit loops where possible
-- **Generators/yield** — Not supported
-- **Decorators** (except `@dataclass`) — Stripped with a warning
-- **async/await** — Not supported
-- **Serial/Network I/O** — PLAIN builtins have no direct Python equivalent; warnings added
+Read the warnings the converter prints: each one names something it could not translate and left for you to fix.
 
-The converter handles the most common Python constructs. Complex or advanced features may require manual adjustment after conversion.
+**Python → PLAIN**
+
+- **Lambdas and list/dict comprehensions** — Not converted. A `/* UNSUPPORTED */` marker is left in the output with a warning; rewrite these as a task or a loop.
+- **Generators/yield, async/await** — Not supported
+- **Decorators** (except `@dataclass`) — Dropped
+- **Ternaries** (`a if cond else b`) — Not converted cleanly; rewrite as an `if`/`else`
+- **Slices** — Become `substring()`, which works on strings only. Slicing a list needs a loop.
+- **String repetition** (`"-" * 20`) and **bitwise operators** — PLAIN has neither
+- **Several `except` clauses** — PLAIN tells errors apart by message text, not by exception type, so only the first clause is kept
+- **Methods and built-ins with no PLAIN equivalent** (for example `.read()` on a file, `sorted()`, `enumerate()`) — Copied as-is with a warning
+
+**PLAIN → Python**
+
+- **Built-ins with no Python equivalent** — Timers and events, serial and network I/O, text graphics (`text_at`, `draw_box`, `text_color`…), `write(stdout, …)`, `script_dir()` and `set_float_precision()` are copied as-is with a warning. The converted program will not run until you supply them.
+- **Printed output looks different** — Python prints `True`, `['red', 'green']` and `85.0` where PLAIN prints `true`, `[red, green]` and `85`.
+- **Records that use `with`** — Converted as inheritance; check the field order.
+
+The converter handles the most common constructs. Complex or advanced features may require manual adjustment after conversion.
 
 ---
 

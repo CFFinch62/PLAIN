@@ -35,7 +35,7 @@ class TestVariableDeclarations(unittest.TestCase):
 
     def test_augmented_assign(self):
         result = self.converter.convert('x = 5\nx += 3')
-        self.assertIn('x = x + 3', result.code)
+        self.assertIn('x += 3', result.code)
 
     def test_boolean_constant(self):
         result = self.converter.convert('flag = True')
@@ -126,7 +126,9 @@ class TestControlFlow(unittest.TestCase):
         code = 'if x > 0:\n    y = 1\nelif x == 0:\n    y = 0\nelse:\n    y = -1'
         result = self.converter.convert(code)
         self.assertIn('if x > 0', result.code)
-        self.assertIn('else if x == 0', result.code)
+        # PLAIN has no `else if`; the elif nests inside the else block
+        self.assertNotIn('else if', result.code)
+        self.assertIn('else\n    if x == 0', result.code)
 
     def test_choose_mode(self):
         converter = PythonToPlainConverter(prefer_choose=True)
@@ -241,9 +243,10 @@ class TestStdlibMapping(unittest.TestCase):
         result = self.converter.convert('x = input("prompt")')
         self.assertIn('get("prompt")', result.code)
 
-    def test_len_to_length(self):
+    def test_len_stays_len(self):
+        # The PLAIN built-in is len(); there is no length()
         result = self.converter.convert('x = len(items)')
-        self.assertIn('length(items)', result.code)
+        self.assertIn('len(items)', result.code)
 
     def test_int_to_to_int(self):
         result = self.converter.convert('x = int("5")')

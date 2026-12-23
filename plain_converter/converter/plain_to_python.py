@@ -7,10 +7,11 @@ expressions, error handling, and stdlib mapping.
 """
 
 import json
+import keyword
 from pathlib import Path
 
 from plain_converter.converter.plain_parser import (
-    parse_plain,
+    parse_plain, Parser, Precedence, TokenType, Node,
     Program, Statement, Expression, BlockStatement,
     VarStatement, FxdStatement, AssignStatement, ExpressionStatement,
     DeliverStatement, AbortStatement, SwapStatement, ExitStatement,
@@ -22,9 +23,37 @@ from plain_converter.converter.plain_parser import (
     InterpolatedString, BooleanLiteral, NullLiteral,
     ListLiteral, TableLiteral,
     PrefixExpression, InfixExpression, CallExpression,
-    IndexExpression, DotExpression,
+    IndexExpression, DotExpression, RecordLiteral,
 )
-from plain_converter.utils.naming import plain_task_to_python_func, to_snake_case
+
+
+def safe_name(name: str) -> str:
+    """Make a PLAIN name safe to use as a Python identifier."""
+    if keyword.iskeyword(name):
+        return name + "_"
+    return name
+
+
+# Python binding strength of the operators we emit (higher binds tighter)
+_PY_PREC = {
+    "or": 1, "and": 2, "not": 3,
+    "==": 4, "!=": 4, "<": 4, ">": 4, "<=": 4, ">=": 4,
+    "+": 5, "-": 5,
+    "*": 6, "/": 6, "//": 6, "%": 6,
+    "neg": 7,
+    "**": 8,
+}
+_ATOM_PREC = 10
+
+# PLAIN operator -> Python operator
+_OP_MAP = {
+    "&": "+",       # String concatenation
+    "=": "==",      # Lenient: `if x = 1`
+    "^": "**",
+}
+from plain_converter.utils.naming import (
+    plain_task_to_python_func, to_snake_case, strip_type_prefix,
+)
 from plain_converter.utils.warnings import ConversionResult, WarningCategory
 from plain_converter.utils.formatting import INDENT, format_output, find_long_lines
 from plain_converter.stdlib_mapping import load_plain_to_python
@@ -55,6 +84,13 @@ class PlainToPythonConverter:
         self._user_imports: list[str] = []  # from use: blocks, in order
         self._user_modules: set[str] = set()  # module names from use: blocks
         self._has_main = False
+        self._constants: dict[str, str] = {}   # fxd name -> Python name
+        self._table_names: set[str] = set()    # variables known to hold tables
+        self._globals: set[str] = set()        # variables declared outside any task
+        self._known_tasks: set[str] = set()    # tasks defined or imported here
+        self._warned_calls: set[str] = set()
+        self._fstring_depth = 0
+        self._err_counter = 0
 
     def _flatten_stdlib(self) -> None:
         """Flatten the stdlib mapping for quick lookup."""
@@ -68,7 +104,7 @@ class PlainToPythonConverter:
 
     def _plain_type_to_python(self, plain_type: str) -> str:
         """Convert a PLAIN type name to Python type name."""
-        return self.PLAIN_TO_PYTHON_TYPES.get(plain_type, plain_type)
+        return self.PLAIN_TO_PYTHON_TYPES.get(plain_type.lower(), plain_type)
 
     def convert(self, source: str) -> ConversionResult:
         """Convert PLAIN source code to Python."""
@@ -78,8 +114,19 @@ class PlainToPythonConverter:
         self._user_imports = []
         self._user_modules = set()
         self._has_main = False
+        self._constants = {}
+        self._table_names = set()
+        self._known_tasks = set()
+        self._warned_calls = set()
+        self._fstring_depth = 0
+        self._err_counter = 0
 
         program, errors = parse_plain(source)
+        self._prescan(program)
+        self._globals = {
+            stmt.name for stmt in program.statements
+            if isinstance(stmt, VarStatement)
+        }
         for err in errors:
             self.result.add_error(f"Parse error: {err}")
         if errors and self.strict:
@@ -132,6 +179,28 @@ class PlainToPythonConverter:
             )
 
         return self.result
+
+    def _prescan(self, node) -> None:
+        """Collect constant names and task names before converting, so that
+        uses which appear before the definition are converted consistently."""
+        if isinstance(node, (VarStatement, FxdStatement)):
+            declared = (node.type_name or "").lower()
+            if (isinstance(node.value, TableLiteral) or declared in ("table", "tbl")
+                    or strip_type_prefix(node.name)[1] == "table"):
+                self._table_names.add(node.name)
+        if isinstance(node, FxdStatement):
+            self._constants[node.name] = safe_name(node.name.upper())
+        elif isinstance(node, TaskStatement):
+            self._known_tasks.add(node.name)
+        elif isinstance(node, UseStatement):
+            for task_path in node.tasks:
+                self._known_tasks.add(task_path.split(".")[-1])
+        if isinstance(node, Node):
+            for value in vars(node).values():
+                self._prescan(value)
+        elif isinstance(node, (list, tuple)):
+            for item in node:
+                self._prescan(item)
 
     # ---- Statement Conversion ----
 
@@ -237,7 +306,7 @@ class PlainToPythonConverter:
     def _convert_task(self, stmt: TaskStatement, indent: int) -> str:
         """Convert task statement to Python def."""
         prefix = INDENT * indent
-        py_name = plain_task_to_python_func(stmt.name)
+        py_name = self._task_name(stmt.name)
         if py_name == "main":
             self._has_main = True
         # Build parameter list with optional type hints
@@ -245,19 +314,58 @@ class PlainToPythonConverter:
         for param_name, param_type in stmt.parameters:
             if param_type:
                 py_type = self._plain_type_to_python(param_type)
-                param_parts.append(f"{param_name}: {py_type}")
+                param_parts.append(f"{self._name(param_name)}: {py_type}")
             else:
-                param_parts.append(param_name)
+                param_parts.append(self._name(param_name))
         params = ", ".join(param_parts)
         header = f"{prefix}def {py_name}({params}):"
         body_lines = self._convert_block(stmt.body, indent + 1)
         if not body_lines:
             body_lines = f"{INDENT * (indent + 1)}pass"
+        # Python needs a `global` line before a function may rebind a
+        # module-level variable; PLAIN does not.
+        rebound = self._rebound_globals(stmt)
+        if rebound:
+            names = ", ".join(self._name(n) for n in rebound)
+            body_lines = f"{INDENT * (indent + 1)}global {names}\n{body_lines}"
         return f"{header}\n{body_lines}"
+
+    def _rebound_globals(self, task: TaskStatement) -> list[str]:
+        """Module-level variables that this task assigns to."""
+        if not self._globals:
+            return []
+        local = {name for name, _ in task.parameters}
+        assigned: list[str] = []
+
+        def note(target) -> None:
+            if isinstance(target, Identifier) and target.value not in assigned:
+                assigned.append(target.value)
+
+        def walk(node) -> None:
+            if isinstance(node, (VarStatement, FxdStatement)):
+                local.add(node.name)
+            elif isinstance(node, LoopStatement) and node.variable:
+                local.add(node.variable)
+            elif isinstance(node, HandleClause) and node.error_name:
+                local.add(node.error_name)
+            elif isinstance(node, AssignStatement):
+                note(node.name)
+            elif isinstance(node, SwapStatement):
+                note(node.left)
+                note(node.right)
+            if isinstance(node, Node):
+                for value in vars(node).values():
+                    walk(value)
+            elif isinstance(node, (list, tuple)):
+                for item in node:
+                    walk(item)
+
+        walk(task.body)
+        return [n for n in assigned if n in self._globals and n not in local]
 
     def _convert_var(self, stmt: VarStatement, prefix: str) -> str:
         """Convert var statement to Python assignment with optional type hint."""
-        name = stmt.name
+        name = self._name(stmt.name)
         if stmt.type_name:
             py_type = self._plain_type_to_python(stmt.type_name)
             if stmt.value is not None:
@@ -272,7 +380,8 @@ class PlainToPythonConverter:
 
     def _convert_fxd(self, stmt: FxdStatement, prefix: str) -> str:
         """Convert fxd (constant) to Python Final assignment."""
-        name = stmt.name.upper()  # Python convention: UPPER_CASE constants
+        # Python convention: UPPER_CASE constants
+        name = self._constants.get(stmt.name) or safe_name(stmt.name.upper())
         if stmt.type_name:
             py_type = self._plain_type_to_python(stmt.type_name)
             self._typing_imports.add("Final")
@@ -290,17 +399,17 @@ class PlainToPythonConverter:
         target = self._convert_expr(stmt.name)
         # Compound assignment: emit x += val instead of x = x + val
         if stmt.compound_op:
-            py_op = {"+" : "+=", "-": "-=", "*": "*=", "/": "/=", "%": "%="}.get(
-                stmt.compound_op, f"{stmt.compound_op}="
-            )
             # The value was desugared to InfixExpression(target, op, rhs) by the parser.
             # Extract the rhs operand for a clean compound assignment.
-            from plain_converter.converter.plain_parser import InfixExpression
             if isinstance(stmt.value, InfixExpression) and stmt.value.right is not None:
-                rhs = self._convert_expr(stmt.value.right)
+                rhs_expr = stmt.value.right
             else:
-                rhs = self._convert_expr(stmt.value)
-            return f"{prefix}{target} {py_op} {rhs}"
+                rhs_expr = stmt.value
+            if stmt.compound_op == "&":
+                # s &= x  ->  s += str(x)   (& always produces text)
+                return f"{prefix}{target} += {self._concat_operand(rhs_expr, 0, False)}"
+            rhs = self._convert_expr(rhs_expr)
+            return f"{prefix}{target} {stmt.compound_op}= {rhs}"
         val = self._convert_expr(stmt.value)
         return f"{prefix}{target} = {val}"
 
@@ -411,20 +520,23 @@ class PlainToPythonConverter:
 
         if stmt.iterable is not None and stmt.variable:
             # Iteration: loop item in collection -> for item in collection:
-            var = stmt.variable
+            var = self._name(stmt.variable)
             iterable = self._convert_expr(stmt.iterable)
             lines.append(f"{prefix}for {var} in {iterable}:")
         elif stmt.start is not None and stmt.end is not None and stmt.variable:
             # Counting: loop i from a to b [step s]
             # PLAIN ranges are inclusive, Python range is exclusive
-            var = stmt.variable
+            var = self._name(stmt.variable)
             start = self._convert_expr(stmt.start)
-            end = self._convert_expr(stmt.end)
+            end = self._range_end(stmt.end, 1)
             if stmt.step is not None:
                 step = self._convert_expr(stmt.step)
-                lines.append(f"{prefix}for {var} in range({start}, {end} + 1, {step}):")
+                if self._is_negative_literal(stmt.step):
+                    # Counting down: the end value is still included
+                    end = self._range_end(stmt.end, -1)
+                lines.append(f"{prefix}for {var} in range({start}, {end}, {step}):")
             else:
-                lines.append(f"{prefix}for {var} in range({start}, {end} + 1):")
+                lines.append(f"{prefix}for {var} in range({start}, {end}):")
         elif stmt.condition is not None:
             # While-style: loop condition -> while condition:
             cond = self._convert_expr(stmt.condition)
@@ -437,6 +549,16 @@ class PlainToPythonConverter:
         lines.append(body if body else f"{INDENT * (indent + 1)}pass")
         return "\n".join(lines)
 
+    @staticmethod
+    def _is_negative_literal(expr: Expression | None) -> bool:
+        return (isinstance(expr, PrefixExpression) and expr.operator == "-"
+                and isinstance(expr.right, (IntegerLiteral, FloatLiteral)))
+
+    def _range_end(self, end: Expression, offset: int) -> str:
+        """PLAIN ranges include the end value; Python's range() does not."""
+        text = self._wrap(end, _PY_PREC["+"])
+        return f"{text} + 1" if offset > 0 else f"{text} - 1"
+
     def _convert_attempt(self, stmt: AttemptStatement, indent: int) -> str:
         """Convert attempt/handle/ensure to try/except/finally."""
         prefix = INDENT * indent
@@ -444,13 +566,51 @@ class PlainToPythonConverter:
         body = self._convert_block(stmt.body, indent + 1)
         lines.append(body if body else f"{INDENT * (indent + 1)}pass")
 
-        for handler in stmt.handlers:
-            if handler.error_name:
-                lines.append(f"{prefix}except Exception as {handler.error_name}:")
-            else:
-                lines.append(f"{prefix}except Exception:")
-            hbody = self._convert_block(handler.body, indent + 1)
-            lines.append(hbody if hbody else f"{INDENT * (indent + 1)}pass")
+        inner = INDENT * (indent + 1)
+        if any(h.pattern is not None for h in stmt.handlers):
+            # Pattern handlers: the first clause whose text appears in the
+            # error message runs; a clause without a pattern always matches.
+            self._err_counter += 1
+            exc = "_err" if self._err_counter == 1 else f"_err{self._err_counter}"
+            lines.append(f"{prefix}except Exception as {exc}:")
+            has_catch_all = False
+            for i, handler in enumerate(stmt.handlers):
+                if handler.pattern is not None:
+                    kw = "if" if i == 0 else "elif"
+                    pat = self._concat_operand(handler.pattern, _PY_PREC["=="], False)
+                    lines.append(f"{inner}{kw} {pat} in str({exc}):")
+                else:
+                    has_catch_all = True
+                    lines.append(f"{inner}else:" if i > 0 else f"{inner}if True:")
+                body_lines = []
+                if handler.error_name:
+                    body_lines.append(
+                        f"{INDENT * (indent + 2)}{self._name(handler.error_name)} = str({exc})")
+                hbody = self._convert_block(handler.body, indent + 2)
+                if hbody:
+                    body_lines.append(hbody)
+                lines.append("\n".join(body_lines) if body_lines
+                             else f"{INDENT * (indent + 2)}pass")
+                if handler.pattern is None:
+                    break  # later clauses can never run
+            if not has_catch_all:
+                lines.append(f"{inner}else:")
+                lines.append(f"{INDENT * (indent + 2)}raise")
+        else:
+            for handler in stmt.handlers[:1]:
+                # Without patterns only the first clause can ever run
+                if handler.error_name:
+                    name = self._name(handler.error_name)
+                    lines.append(f"{prefix}except Exception as {name}:")
+                    # PLAIN binds the error *message* (a string)
+                    lines.append(f"{inner}{name} = str({name})")
+                else:
+                    lines.append(f"{prefix}except Exception:")
+                hbody = self._convert_block(handler.body, indent + 1)
+                if hbody:
+                    lines.append(hbody)
+                elif not handler.error_name:
+                    lines.append(f"{inner}pass")
 
         if stmt.ensure is not None:
             lines.append(f"{prefix}finally:")
@@ -466,8 +626,16 @@ class PlainToPythonConverter:
         lines = [f"{prefix}@dataclasses.dataclass"]
 
         # Handle inheritance (record names stay PascalCase — they're class names)
-        if stmt.based_on:
-            bases = ", ".join(stmt.based_on)
+        if stmt.with_records:
+            self.result.add_warning(
+                WarningCategory.MANUAL_FIX_NEEDED,
+                f"Record '{stmt.name}' composes {', '.join(stmt.with_records)} "
+                f"using 'with'; converted as inheritance",
+                suggestion="Check the field order of the generated dataclass",
+            )
+        parents = stmt.based_on + stmt.with_records
+        if parents:
+            bases = ", ".join(parents)
             lines.append(f"{prefix}class {stmt.name}({bases}):")
         else:
             lines.append(f"{prefix}class {stmt.name}:")
@@ -479,9 +647,12 @@ class PlainToPythonConverter:
                 py_type = self._plain_type_to_python(fld.type_name) if fld.type_name else "any"
                 if fld.default_value is not None:
                     default = self._convert_expr(fld.default_value)
-                    lines.append(f"{INDENT * (indent + 1)}{fld.name}: {py_type} = {default}")
+                    if isinstance(fld.default_value, (ListLiteral, TableLiteral)):
+                        # dataclasses reject mutable defaults
+                        default = f"dataclasses.field(default_factory=lambda: {default})"
+                    lines.append(f"{INDENT * (indent + 1)}{safe_name(fld.name)}: {py_type} = {default}")
                 else:
-                    lines.append(f"{INDENT * (indent + 1)}{fld.name}: {py_type}")
+                    lines.append(f"{INDENT * (indent + 1)}{safe_name(fld.name)}: {py_type}")
 
         return "\n".join(lines)
 
@@ -533,18 +704,39 @@ class PlainToPythonConverter:
         if isinstance(expr, CallExpression):
             return self._convert_call(expr)
         if isinstance(expr, IndexExpression):
-            left = self._convert_expr(expr.left)
+            left = self._wrap(expr.left, _ATOM_PREC)
             idx = self._convert_expr(expr.index)
             return f"{left}[{idx}]"
         if isinstance(expr, DotExpression):
-            left = self._convert_expr(expr.left)
-            return f"{left}.{expr.right}"
+            left = self._wrap(expr.left, _ATOM_PREC)
+            if (isinstance(expr.left, Identifier)
+                    and expr.left.value in self._table_names):
+                # table.key is shorthand for table["key"]
+                return f"{left}[{self._convert_string(StringLiteral(expr.right))}]"
+            return f"{left}.{safe_name(expr.right)}"
+        if isinstance(expr, RecordLiteral):
+            type_name = self._convert_expr(expr.type_name)
+            fields = ", ".join(
+                f"{safe_name(name)}={self._convert_expr(value)}"
+                for name, value in expr.fields
+            )
+            return f"{type_name}({fields})"
 
         self.result.add_warning(
             WarningCategory.UNSUPPORTED_FEATURE,
             f"Unknown expression type: {type(expr).__name__}"
         )
         return str(expr)
+
+    def _name(self, name: str) -> str:
+        """Python spelling of a PLAIN variable name."""
+        if name in self._constants:
+            return self._constants[name]
+        return safe_name(name)
+
+    def _task_name(self, name: str) -> str:
+        """Python spelling of a PLAIN task name."""
+        return safe_name(plain_task_to_python_func(name))
 
     def _convert_identifier(self, expr: Identifier) -> str:
         """Convert PLAIN identifier to Python."""
@@ -556,55 +748,180 @@ class PlainToPythonConverter:
             return "False"
         if name == "null":
             return "None"
-        return name
+        return self._name(name)
+
+    @staticmethod
+    def _escape(value: str, quote: str = '"') -> str:
+        """Escape text for use inside a Python string literal."""
+        out = []
+        for ch in value:
+            if ch == "\\":
+                out.append("\\\\")
+            elif ch == quote:
+                out.append("\\" + quote)
+            elif ch == "\n":
+                out.append("\\n")
+            elif ch == "\t":
+                out.append("\\t")
+            elif ch == "\r":
+                out.append("\\r")
+            elif ord(ch) < 32:
+                out.append(f"\\x{ord(ch):02x}")
+            else:
+                out.append(ch)
+        return "".join(out)
 
     def _convert_string(self, expr: StringLiteral) -> str:
         """Convert a PLAIN string literal to Python string."""
-        # Escape any backslashes and quotes in the value
-        val = expr.value.replace("\\", "\\\\").replace('"', '\\"')
-        return f'"{val}"'
+        # The lexer has already decoded escape sequences, so re-escape here.
+        # Inside an f-string use the other quote so it also works before 3.12.
+        quote = "'" if self._fstring_depth else '"'
+        return f"{quote}{self._escape(expr.value, quote)}{quote}"
 
     def _convert_interpolated_string(self, expr: InterpolatedString) -> str:
-        """Convert v-string to Python f-string."""
-        # v"Hello {name}" -> f"Hello {name}"
-        val = expr.value.replace("\\", "\\\\").replace('"', '\\"')
-        return f'f"{val}"'
+        """Convert v-string to Python f-string.
+
+        v"Hello {name}" -> f"Hello {name}". Each {...} holds a PLAIN
+        expression, which is converted like any other expression.
+        """
+        value = expr.value
+        parts: list[str] = []
+        text_start = 0
+        i = 0
+        n = len(value)
+
+        def add_text(text: str) -> None:
+            parts.append(self._escape(text).replace("{", "{{").replace("}", "}}"))
+
+        while i < n:
+            if value[i] != "{":
+                i += 1
+                continue
+            # Find the matching close brace
+            depth = 0
+            end = -1
+            for j in range(i, n):
+                if value[j] == "{":
+                    depth += 1
+                elif value[j] == "}":
+                    depth -= 1
+                    if depth == 0:
+                        end = j
+                        break
+            if end < 0:
+                break  # no closing brace: the rest is literal text
+            converted = self._convert_embedded_expr(value[i + 1:end])
+            if converted is None:
+                i = end + 1  # not an expression: leave it as literal text
+                continue
+            add_text(value[text_start:i])
+            parts.append("{" + converted + "}")
+            i = text_start = end + 1
+        add_text(value[text_start:])
+        return 'f"' + "".join(parts) + '"'
+
+    def _convert_embedded_expr(self, source: str) -> str | None:
+        """Convert the PLAIN expression inside a v-string's {...}."""
+        if not source.strip():
+            return None
+        parser = Parser(source)
+        expr = parser.parse_expression(Precedence.LOWEST.value)
+        parser.skip_newlines()
+        if parser.errors or parser.cur.type != TokenType.EOF:
+            return None
+        self._fstring_depth += 1
+        try:
+            text = self._convert_expr(expr)
+        finally:
+            self._fstring_depth -= 1
+        if isinstance(expr, (TableLiteral,)) or text.startswith("{"):
+            text = f"({text})"
+        return text
+
+    # ---- Operators ----
+
+    def _prec(self, expr: Expression | None) -> int:
+        """Python binding strength of the code an expression converts to."""
+        if isinstance(expr, InfixExpression):
+            op = _OP_MAP.get(expr.operator, expr.operator)
+            return _PY_PREC.get(op, 0)
+        if isinstance(expr, PrefixExpression):
+            return _PY_PREC["not"] if expr.operator == "not" else _PY_PREC["neg"]
+        if isinstance(expr, CallExpression) and isinstance(expr.function, Identifier):
+            # Some stdlib calls expand to an operator expression
+            mapping = self._stdlib_flat.get(expr.function.value)
+            if mapping and mapping.get("call_style") == "special":
+                template = mapping.get("python_template") or ""
+                if " ** " in template:
+                    return _PY_PREC["**"]
+                if " in " in template or " is " in template:
+                    return _PY_PREC["=="]
+                if template.startswith("{0} ") and template.endswith("}"):
+                    return _PY_PREC.get(template.split()[1], 0)
+        return _ATOM_PREC
+
+    def _wrap(self, expr: Expression | None, min_prec: int,
+              strict: bool = False) -> str:
+        """Convert expr, adding parentheses if it binds more loosely than
+        min_prec (or equally loosely, when strict)."""
+        text = self._convert_expr(expr)
+        prec = self._prec(expr)
+        if prec < min_prec or (strict and prec == min_prec):
+            return f"({text})"
+        return text
+
+    def _is_text(self, expr: Expression | None) -> bool:
+        """True if the expression certainly produces a string."""
+        if isinstance(expr, (StringLiteral, InterpolatedString)):
+            return True
+        if isinstance(expr, InfixExpression) and expr.operator == "&":
+            return True
+        if isinstance(expr, CallExpression) and isinstance(expr.function, Identifier):
+            return expr.function.value in (
+                "to_string", "upper", "lower", "trim", "join", "substring",
+                "replace", "chr", "to_bin", "to_hex", "get", "read_file",
+            )
+        return False
+
+    def _concat_operand(self, expr: Expression | None, min_prec: int,
+                        strict: bool) -> str:
+        """Convert one side of `&`. PLAIN's & turns any value into text;
+        Python's + does not, so wrap non-text operands in str()."""
+        if self._is_text(expr):
+            return self._wrap(expr, min_prec, strict)
+        return f"str({self._convert_expr(expr)})"
 
     def _convert_prefix(self, expr: PrefixExpression) -> str:
         """Convert prefix expression to Python."""
-        right = self._convert_expr(expr.right)
         op = expr.operator
         if op == "not":
-            return f"not {right}"
-        if op == "-":
-            return f"-{right}"
+            return f"not {self._wrap(expr.right, _PY_PREC['not'])}"
+        right = self._wrap(expr.right, _PY_PREC["neg"])
+        if op == "-" and right.startswith("-"):
+            right = f"({right})"
         return f"{op}{right}"
 
     def _convert_infix(self, expr: InfixExpression) -> str:
         """Convert infix expression to Python."""
-        left = self._convert_expr(expr.left)
-        right = self._convert_expr(expr.right)
         op = expr.operator
+        py_op = _OP_MAP.get(op, op)
+        prec = _PY_PREC.get(py_op, 0)
 
-        # Map PLAIN operators to Python
-        op_map = {
-            "&": "+",       # String concatenation
-            "and": "and",
-            "or": "or",
-            "=": "==",      # Equality comparison
-            "!=": "!=",
-            "<": "<",
-            ">": ">",
-            "<=": "<=",
-            ">=": ">=",
-            "+": "+",
-            "-": "-",
-            "*": "*",
-            "/": "/",
-            "%": "%",
-            "^": "**",      # Exponentiation in PLAIN
-        }
-        py_op = op_map.get(op, op)
+        # Parentheses are not kept in the syntax tree, so put them back
+        # wherever Python would otherwise group things differently.
+        if py_op == "**":
+            left_strict, right_strict = True, False      # right-associative
+        elif prec == _PY_PREC["=="]:
+            left_strict, right_strict = True, True       # Python chains a < b < c
+        else:
+            left_strict, right_strict = False, True      # left-associative
+
+        if op == "&":
+            left = self._concat_operand(expr.left, prec, left_strict)
+            right = self._concat_operand(expr.right, prec, right_strict)
+        else:
+            left = self._wrap(expr.left, prec, left_strict)
+            right = self._wrap(expr.right, prec, right_strict)
         return f"{left} {py_op} {right}"
 
     def _convert_call(self, expr: CallExpression) -> str:
@@ -615,8 +932,8 @@ class PlainToPythonConverter:
             func_name = expr.function.value
         elif isinstance(expr.function, DotExpression):
             # method call: obj.method(args)
-            left = self._convert_expr(expr.function.left)
-            method = expr.function.right
+            left = self._wrap(expr.function.left, _ATOM_PREC)
+            method = safe_name(expr.function.right)
             # If calling on a known module, convert task name to snake_case
             if isinstance(expr.function.left, Identifier) and expr.function.left.value in self._user_modules:
                 method = to_snake_case(method)
@@ -624,7 +941,7 @@ class PlainToPythonConverter:
             return f"{left}.{method}({args})"
         else:
             # dynamic call
-            fn = self._convert_expr(expr.function)
+            fn = self._wrap(expr.function, _ATOM_PREC)
             args = ", ".join(self._convert_expr(a) for a in expr.arguments)
             return f"{fn}({args})"
 
@@ -646,8 +963,17 @@ class PlainToPythonConverter:
             elif call_style == "special":
                 template = mapping.get("python_template", "")
                 if template and converted_args:
-                    return template.format(*converted_args)
+                    # Arguments are spliced into an expression, so protect
+                    # any that are themselves operator expressions.
+                    safe_args = [self._wrap(a, _ATOM_PREC) for a in expr.arguments]
+                    try:
+                        return template.format(*safe_args)
+                    except IndexError:
+                        pass  # wrong number of arguments: fall through
                 elif mapping.get("python_name"):
+                    if not converted_args and "(" in mapping["python_name"]:
+                        # The mapping is already a complete expression
+                        return mapping["python_name"]
                     args_str = ", ".join(converted_args)
                     return f"{mapping['python_name']}({args_str})"
                 return f"{func_name}({', '.join(converted_args)})"
@@ -656,12 +982,12 @@ class PlainToPythonConverter:
                 arg_transform = mapping.get("arg_transform", "")
                 py_method = mapping["python_name"]
                 if arg_transform == "first_arg_becomes_object" and converted_args:
-                    obj = converted_args[0]
+                    obj = self._wrap(expr.arguments[0], _ATOM_PREC)
                     rest = ", ".join(converted_args[1:])
                     return f"{obj}.{py_method}({rest})"
                 elif arg_transform == "swap_and_first_becomes_object" and len(converted_args) >= 2:
                     # join(lst, sep) -> sep.join(lst)
-                    obj = converted_args[1]
+                    obj = self._wrap(expr.arguments[1], _ATOM_PREC)
                     rest = converted_args[0]
                     return f"{obj}.{py_method}({rest})"
                 else:
@@ -670,6 +996,18 @@ class PlainToPythonConverter:
 
         # Not a stdlib function - convert as regular call
         # Convert PascalCase task names to snake_case function names
-        py_name = plain_task_to_python_func(func_name)
+        if (func_name not in self._known_tasks and func_name[:1].islower()
+                and func_name not in self._warned_calls
+                and "_" + func_name not in self._warned_calls):
+            # Lower-case names that are not tasks in this file are PLAIN
+            # built-ins; this one has no entry in the stdlib mapping.
+            self._warned_calls.add(func_name)
+            self.result.add_warning(
+                WarningCategory.MANUAL_FIX_NEEDED,
+                f"'{func_name}()' has no Python equivalent in the converter's "
+                f"stdlib mapping; the call was copied as-is",
+                suggestion=f"Define or import a Python '{func_name}' function",
+            )
+        call_name = self._task_name(func_name)
         args = ", ".join(self._convert_expr(a) for a in expr.arguments)
-        return f"{py_name}({args})"
+        return f"{call_name}({args})"

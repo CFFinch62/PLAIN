@@ -106,6 +106,8 @@ class TokenType(Enum):
     ASTERISK = auto()
     SLASH = auto()
     MODULO = auto()
+    POWER = auto()      # **
+    INTDIV = auto()     # //
     AMPERSAND = auto()  # string concat
 
     # Comparison
@@ -123,6 +125,7 @@ class TokenType(Enum):
     STAR_ASSIGN = auto()    # *=
     SLASH_ASSIGN = auto()   # /=
     MOD_ASSIGN = auto()     # %=
+    CONCAT_ASSIGN = auto()  # &=
 
     # Delimiters
     LPAREN = auto()   # (
@@ -158,8 +161,6 @@ KEYWORDS = {
     "table": TokenType.TABLE, "tbl": TokenType.TABLE, "of": TokenType.OF,
     "true": TokenType.TRUE, "false": TokenType.FALSE, "null": TokenType.NULL,
     "and": TokenType.AND, "or": TokenType.OR, "not": TokenType.NOT,
-    "use": TokenType.USE, "assemblies": TokenType.ASSEMBLIES,
-    "modules": TokenType.MODULES, "tasks": TokenType.TASKS,
 }
 
 
@@ -264,6 +265,12 @@ class DotExpression(Expression):
     left: Expression | None = None
     right: str = ""
 
+@dataclass
+class RecordLiteral(Expression):
+    """Record construction: TypeName(field: value, ...)"""
+    type_name: Expression | None = None
+    fields: list[tuple[str, Expression]] = field(default_factory=list)
+
 # --- Statements ---
 
 @dataclass
@@ -282,7 +289,7 @@ class FxdStatement(Statement):
 class AssignStatement(Statement):
     name: Expression | None = None  # can be identifier or index expr
     value: Expression | None = None
-    compound_op: str | None = None  # '+', '-', '*', '/', '%' for compound assignments
+    compound_op: str | None = None  # '+', '-', '*', '/', '%', '&' for compound assignments
 
 @dataclass
 class ExpressionStatement(Statement):
@@ -399,268 +406,350 @@ class UseStatement(Statement):
 # LEXER
 # ============================================================================
 
+# Keywords that only count as keywords when written with a trailing colon
+# (matches the Go lexer: `tasks` alone is an ordinary identifier).
+COLON_KEYWORDS = {
+    "use": TokenType.USE, "assemblies": TokenType.ASSEMBLIES,
+    "modules": TokenType.MODULES, "tasks": TokenType.TASKS,
+}
+
+_ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "\\": "\\", '"': '"', "'": "'"}
+
+_TWO_CHAR_TOKENS = {
+    "==": TokenType.EQ, "!=": TokenType.NOT_EQ,
+    "<=": TokenType.LT_EQ, ">=": TokenType.GT_EQ,
+    "+=": TokenType.PLUS_ASSIGN, "-=": TokenType.MINUS_ASSIGN,
+    "*=": TokenType.STAR_ASSIGN, "/=": TokenType.SLASH_ASSIGN,
+    "%=": TokenType.MOD_ASSIGN, "&=": TokenType.CONCAT_ASSIGN,
+    "**": TokenType.POWER, "//": TokenType.INTDIV,
+}
+
+_ONE_CHAR_TOKENS = {
+    "+": TokenType.PLUS, "-": TokenType.MINUS,
+    "*": TokenType.ASTERISK, "/": TokenType.SLASH,
+    "%": TokenType.MODULO, "&": TokenType.AMPERSAND,
+    "<": TokenType.LT, ">": TokenType.GT,
+    "=": TokenType.ASSIGN,
+    "(": TokenType.LPAREN, ")": TokenType.RPAREN,
+    "[": TokenType.LBRACKET, "]": TokenType.RBRACKET,
+    "{": TokenType.LBRACE, "}": TokenType.RBRACE,
+    ",": TokenType.COMMA, ".": TokenType.DOT,
+    ":": TokenType.COLON,
+}
+
+
+def _is_letter(ch: str) -> bool:
+    return ("a" <= ch <= "z") or ("A" <= ch <= "Z") or ch == "_"
+
+
+def _is_digit(ch: str) -> bool:
+    return "0" <= ch <= "9"
+
+
 class Lexer:
-    """Tokenizer for PLAIN source code."""
+    """Tokenizer for PLAIN source code.
+
+    Mirrors internal/lexer/lexer.go, with two deliberate differences that
+    suit a converter: comments are kept as REM/NOTE tokens instead of being
+    discarded, and NEWLINE/INDENT/DEDENT are suppressed inside (), [] and {}
+    so multi-line literals and calls read as one logical line.
+    """
 
     def __init__(self, source: str):
-        self.source = source
-        self.lines = source.split("\n")
+        self.source = source.replace("\r\n", "\n").replace("\r", "\n")
         self.tokens: list[Token] = []
         self.indent_stack: list[int] = [0]
-        self._in_note_block = False
-        self._note_indent = 0
-        self._note_text = ""
-        self._note_token: Token | None = None  # Reference to NOTE token for deferred literal update
+        self._line_indent = 0
+        self._depth = 0            # nesting depth of (), [], {}
+        self._line_start_idx = 0   # index in self.tokens where this line began
+        self._line_hoist_ok = False  # line began outside brackets
         self._tokenize()
 
-    def _tokenize(self) -> None:
-        """Tokenize the entire source."""
-        last_line = 1
-        for line_num, raw_line in enumerate(self.lines, start=1):
-            last_line = line_num
+    # ---- helpers ----
 
-            # Normalize tabs to 4 spaces (matches Go interpreter behavior)
-            raw_line = raw_line.replace('\t', '    ')
-
-            # Skip completely empty lines
-            if raw_line.strip() == "":
-                continue
-
-            # Handle note: block comments
-            if self._in_note_block:
-                stripped = raw_line.lstrip()
-                indent = len(raw_line) - len(stripped)
-                if indent <= self._note_indent and stripped and not stripped[0] == " ":
-                    # Block ended — save accumulated text to the NOTE token
-                    self._in_note_block = False
-                    if self._note_token is not None:
-                        self._note_token.literal = self._note_text.rstrip("\n")
-                        self._note_token = None
-                    # fall through to process this line normally
-                else:
-                    self._note_text += raw_line.strip() + "\n"
-                    continue
-
-            stripped = raw_line.lstrip()
-            indent = len(raw_line) - len(stripped)
-
-            # Handle rem: single-line comments
-            if stripped.startswith("rem:"):
-                self._emit_indentation(indent, line_num)
-                comment_text = stripped[4:].strip()
-                self.tokens.append(Token(TokenType.REM, comment_text, line_num, indent))
-                self.tokens.append(Token(TokenType.NEWLINE, "\\n", line_num, 0))
-                continue
-
-            # Handle note: multi-line comments start
-            if stripped.startswith("note:"):
-                self._emit_indentation(indent, line_num)
-                self._in_note_block = True
-                self._note_indent = indent
-                self._note_text = stripped[5:].strip() + "\n"
-                note_token = Token(TokenType.NOTE, "", line_num, indent)
-                self._note_token = note_token
-                self.tokens.append(note_token)
-                self.tokens.append(Token(TokenType.NEWLINE, "\\n", line_num, 0))
-                continue
-
-            # Emit indentation changes
-            self._emit_indentation(indent, line_num)
-
-            # Tokenize the line content
-            self._tokenize_line(stripped, line_num, indent)
-            self.tokens.append(Token(TokenType.NEWLINE, "\\n", line_num, 0))
-
-        # Flush any open note: block at EOF
-        if self._in_note_block and self._note_token is not None:
-            self._note_token.literal = self._note_text.rstrip("\n")
-            self._in_note_block = False
-            self._note_token = None
-
-        # Close any remaining indentation
-        while len(self.indent_stack) > 1:
-            self.indent_stack.pop()
-            self.tokens.append(Token(TokenType.DEDENT, "", last_line, 0))
-
-        self.tokens.append(Token(TokenType.EOF, "", last_line, 0))
+    def _emit(self, tok_type: TokenType, literal: str, line: int, col: int) -> None:
+        self.tokens.append(Token(tok_type, literal, line, col))
 
     def _emit_indentation(self, indent: int, line_num: int) -> None:
         """Emit INDENT/DEDENT tokens based on indentation change."""
         current = self.indent_stack[-1]
         if indent > current:
             self.indent_stack.append(indent)
-            self.tokens.append(Token(TokenType.INDENT, "", line_num, 0))
+            self._emit(TokenType.INDENT, "", line_num, 0)
         elif indent < current:
             while len(self.indent_stack) > 1 and self.indent_stack[-1] > indent:
                 self.indent_stack.pop()
-                self.tokens.append(Token(TokenType.DEDENT, "", line_num, 0))
+                self._emit(TokenType.DEDENT, "", line_num, 0)
 
-    def _tokenize_line(self, line: str, line_num: int, base_col: int) -> None:
-        """Tokenize a single line of PLAIN code."""
+    def _end_line(self, line: int) -> None:
+        """Emit a NEWLINE at the end of a logical line."""
+        if self._depth > 0:
+            return
+        if self.tokens and self.tokens[-1].type not in (
+                TokenType.NEWLINE, TokenType.INDENT, TokenType.DEDENT):
+            self._emit(TokenType.NEWLINE, "\\n", line, 0)
+
+    @staticmethod
+    def _measure_indent(src: str, i: int) -> tuple[int, int]:
+        """Return (indent width, index of first non-blank char) from i."""
+        indent = 0
+        n = len(src)
+        while i < n and src[i] in " \t":
+            indent += 4 if src[i] == "\t" else 1
+            i += 1
+        return indent, i
+
+    # ---- main loop ----
+
+    def _tokenize(self) -> None:
+        src = self.source
+        n = len(src)
         i = 0
-        while i < len(line):
-            ch = line[i]
+        line = 1
+        line_start = 0
+        at_line_start = True
 
-            # Skip whitespace
-            if ch == " " or ch == "\t":
+        while i < n:
+            if at_line_start:
+                line_start = i
+                indent, j = self._measure_indent(src, i)
+                if j >= n:
+                    i = j
+                    break
+                if src[j] == "\n":      # blank line
+                    i = j + 1
+                    line += 1
+                    continue
+                i = j
+                at_line_start = False
+                self._line_hoist_ok = self._depth == 0
+                if self._depth == 0:
+                    self._emit_indentation(indent, line)
+                self._line_start_idx = len(self.tokens)
+                self._line_indent = indent
+                continue
+
+            ch = src[i]
+            col = i - line_start
+
+            if ch == "\n":
+                self._end_line(line)
+                i += 1
+                line += 1
+                at_line_start = True
+                continue
+
+            if ch in " \t":
                 i += 1
                 continue
 
-            col = base_col + i
-
-            # String literals
             if ch == '"':
-                i = self._read_string(line, i, line_num, col)
-                continue
-            if ch == 'v' and i + 1 < len(line) and line[i + 1] == '"':
-                i = self._read_vstring(line, i, line_num, col)
+                i, line = self._read_string(i + 1, line, col, TokenType.STRING)
                 continue
 
-            # Numbers
-            if ch.isdigit():
-                i = self._read_number(line, i, line_num, col)
+            if _is_digit(ch):
+                i = self._read_number(i, line, col)
                 continue
 
-            # Negative number after operator (handled by parser as prefix expr)
-            # Identifiers and keywords
-            if ch.isalpha() or ch == '_':
-                i = self._read_identifier(line, i, line_num, col)
+            if _is_letter(ch):
+                j = i + 1
+                while j < n and (_is_letter(src[j]) or _is_digit(src[j])):
+                    j += 1
+                literal = src[i:j]
+                nxt = src[j] if j < n else ""
+
+                if literal == "v" and nxt == '"':
+                    i, line = self._read_string(j + 1, line, col, TokenType.VSTRING)
+                    continue
+
+                if nxt == ":":
+                    if literal == "rem":
+                        i = self._read_rem(j + 1, line, col)
+                        continue
+                    if literal == "note":
+                        i, line, at_line_start = self._read_note(j + 1, line, col)
+                        continue
+                    if literal in COLON_KEYWORDS:
+                        self._emit(COLON_KEYWORDS[literal], literal, line, col)
+                        i = j + 1
+                        continue
+
+                self._emit(KEYWORDS.get(literal, TokenType.IDENT), literal, line, col)
+                i = j
                 continue
 
-            # Two-character operators
-            if i + 1 < len(line):
-                two = line[i:i+2]
-                if two == "==":
-                    self.tokens.append(Token(TokenType.EQ, "==", line_num, col))
-                    i += 2
-                    continue
-                if two == "!=":
-                    self.tokens.append(Token(TokenType.NOT_EQ, "!=", line_num, col))
-                    i += 2
-                    continue
-                if two == "<=":
-                    self.tokens.append(Token(TokenType.LT_EQ, "<=", line_num, col))
-                    i += 2
-                    continue
-                if two == ">=":
-                    self.tokens.append(Token(TokenType.GT_EQ, ">=", line_num, col))
-                    i += 2
-                    continue
-                # Compound assignment operators
-                if two == "+=":
-                    self.tokens.append(Token(TokenType.PLUS_ASSIGN, "+=", line_num, col))
-                    i += 2
-                    continue
-                if two == "-=":
-                    self.tokens.append(Token(TokenType.MINUS_ASSIGN, "-=", line_num, col))
-                    i += 2
-                    continue
-                if two == "*=":
-                    self.tokens.append(Token(TokenType.STAR_ASSIGN, "*=", line_num, col))
-                    i += 2
-                    continue
-                if two == "/=":
-                    self.tokens.append(Token(TokenType.SLASH_ASSIGN, "/=", line_num, col))
-                    i += 2
-                    continue
-                if two == "%=":
-                    self.tokens.append(Token(TokenType.MOD_ASSIGN, "%=", line_num, col))
-                    i += 2
-                    continue
-
-            # Single-character tokens
-            tok_map = {
-                "+": TokenType.PLUS, "-": TokenType.MINUS,
-                "*": TokenType.ASTERISK, "/": TokenType.SLASH,
-                "%": TokenType.MODULO, "&": TokenType.AMPERSAND,
-                "<": TokenType.LT, ">": TokenType.GT,
-                "=": TokenType.ASSIGN,
-                "(": TokenType.LPAREN, ")": TokenType.RPAREN,
-                "[": TokenType.LBRACKET, "]": TokenType.RBRACKET,
-                "{": TokenType.LBRACE, "}": TokenType.RBRACE,
-                ",": TokenType.COMMA, ".": TokenType.DOT,
-                ":": TokenType.COLON,
-            }
-            if ch in tok_map:
-                self.tokens.append(Token(tok_map[ch], ch, line_num, col))
-                i += 1
-                continue
-
-            # Unknown character
-            self.tokens.append(Token(TokenType.ILLEGAL, ch, line_num, col))
-            i += 1
-
-
-    def _read_string(self, line: str, start: int, line_num: int, col: int) -> int:
-        """Read a regular string literal."""
-        i = start + 1  # skip opening quote
-        result = []
-        while i < len(line) and line[i] != '"':
-            if line[i] == '\\' and i + 1 < len(line):
-                result.append(line[i:i+2])
+            two = src[i:i + 2]
+            if two in _TWO_CHAR_TOKENS:
+                self._emit(_TWO_CHAR_TOKENS[two], two, line, col)
                 i += 2
-            else:
-                result.append(line[i])
-                i += 1
-        if i < len(line):
-            i += 1  # skip closing quote
-        self.tokens.append(Token(TokenType.STRING, "".join(result), line_num, col))
-        return i
+                continue
 
-    def _read_vstring(self, line: str, start: int, line_num: int, col: int) -> int:
-        """Read an interpolated v-string literal."""
-        i = start + 2  # skip 'v"'
-        result = []
-        while i < len(line) and line[i] != '"':
-            if line[i] == '\\' and i + 1 < len(line):
-                result.append(line[i:i+2])
+            if ch in _ONE_CHAR_TOKENS:
+                if ch in "([{":
+                    self._depth += 1
+                elif ch in ")]}" and self._depth > 0:
+                    self._depth -= 1
+                self._emit(_ONE_CHAR_TOKENS[ch], ch, line, col)
+                i += 1
+                continue
+
+            self._emit(TokenType.ILLEGAL, ch, line, col)
+            i += 1
+
+        # End of input: close the last line and any open blocks
+        self._depth = 0
+        self._end_line(line)
+        while len(self.indent_stack) > 1:
+            self.indent_stack.pop()
+            self._emit(TokenType.DEDENT, "", line, 0)
+        self._emit(TokenType.EOF, "", line, 0)
+
+    # ---- token readers ----
+
+    def _read_string(self, i: int, line: int, col: int,
+                     tok_type: TokenType) -> tuple[int, int]:
+        """Read a string body starting just after the opening quote.
+
+        Escape sequences are decoded the same way the Go lexer does.
+        Returns (index after closing quote, current line number).
+        """
+        src = self.source
+        n = len(src)
+        start_line = line
+        result: list[str] = []
+        while i < n and src[i] != '"':
+            ch = src[i]
+            if ch == "\\" and i + 1 < n:
+                esc = src[i + 1]
+                result.append(_ESCAPES.get(esc, "\\" + esc))
+                if esc == "\n":
+                    line += 1
                 i += 2
-            else:
-                result.append(line[i])
+                continue
+            if ch == "\n":
+                line += 1
+            result.append(ch)
+            i += 1
+        if i >= n:
+            self._emit(TokenType.ILLEGAL, "unterminated string", start_line, col)
+            return i, line
+        self._emit(tok_type, "".join(result), start_line, col)
+        return i + 1, line
+
+    def _read_number(self, i: int, line: int, col: int) -> int:
+        """Read an integer or float (with optional exponent)."""
+        src = self.source
+        n = len(src)
+        start = i
+        tok_type = TokenType.INT
+        while i < n and _is_digit(src[i]):
+            i += 1
+        if i + 1 < n and src[i] == "." and _is_digit(src[i + 1]):
+            tok_type = TokenType.FLOAT
+            i += 1
+            while i < n and _is_digit(src[i]):
                 i += 1
-        if i < len(line):
-            i += 1  # skip closing quote
-        self.tokens.append(Token(TokenType.VSTRING, "".join(result), line_num, col))
+        if i < n and src[i] in "eE":
+            j = i + 1
+            if j < n and src[j] in "+-":
+                j += 1
+            if j < n and _is_digit(src[j]):
+                tok_type = TokenType.FLOAT
+                i = j
+                while i < n and _is_digit(src[i]):
+                    i += 1
+        self._emit(tok_type, src[start:i], line, col)
         return i
 
-    def _read_number(self, line: str, start: int, line_num: int, col: int) -> int:
-        """Read a number (integer or float)."""
-        i = start
-        is_float = False
-        while i < len(line) and (line[i].isdigit() or line[i] == '.'):
-            if line[i] == '.':
-                if is_float:
-                    break  # second dot - stop
-                is_float = True
-            i += 1
-        literal = line[start:i]
-        if is_float:
-            self.tokens.append(Token(TokenType.FLOAT, literal, line_num, col))
-        else:
-            self.tokens.append(Token(TokenType.INT, literal, line_num, col))
-        return i
+    def _read_rem(self, i: int, line: int, col: int) -> int:
+        """Read a rem: comment through end of line; returns index of the newline."""
+        src = self.source
+        end = src.find("\n", i)
+        if end == -1:
+            end = len(src)
+        text = src[i:end].strip()
+        self._add_comment(TokenType.REM, text, line, col)
+        return end
 
-    def _read_identifier(self, line: str, start: int, line_num: int, col: int) -> int:
-        """Read an identifier or keyword."""
-        i = start
-        while i < len(line) and (line[i].isalnum() or line[i] == '_'):
-            i += 1
-        literal = line[start:i]
-        # Check if it's a keyword
-        lower = literal.lower()
-        if lower in KEYWORDS:
-            tok_type = KEYWORDS[lower]
-        else:
-            tok_type = TokenType.IDENT
-        self.tokens.append(Token(tok_type, literal, line_num, col))
-        return i
+    def _add_comment(self, tok_type: TokenType, text: str, line: int, col: int) -> None:
+        """Record a comment token.
+
+        A comment on a line of its own becomes a statement in place. A
+        comment trailing some code is hoisted to just above that line, so it
+        survives conversion. Comments inside an open bracket are dropped.
+        """
+        own_line = len(self.tokens) == self._line_start_idx
+        if not self._line_hoist_ok:
+            return
+        if own_line and self._depth == 0:
+            self._emit(tok_type, text, line, col)
+            return
+        self.tokens[self._line_start_idx:self._line_start_idx] = [
+            Token(tok_type, text, line, col),
+            Token(TokenType.NEWLINE, "\\n", line, 0),
+        ]
+        self._line_start_idx += 2
+
+    def _read_note(self, i: int, line: int, col: int) -> tuple[int, int, bool]:
+        """Read a note: block comment.
+
+        The block continues over following lines that are indented deeper
+        than the note: line. Returns (index, line, at_line_start).
+        """
+        src = self.source
+        n = len(src)
+        own_line = len(self.tokens) == self._line_start_idx and self._depth == 0
+
+        end = src.find("\n", i)
+        if end == -1:
+            end = n
+        first = src[i:end].strip()
+        if not own_line:
+            # note: trailing other code behaves like a rem: comment
+            self._add_comment(TokenType.REM, first, line, col)
+            return end, line, False
+
+        parts = [first] if first else []
+        start_line = line
+        note_indent = self._line_indent
+        pos = end
+        while pos < n:
+            # pos is at the newline ending the previous line
+            nxt = pos + 1
+            indent, j = self._measure_indent(src, nxt)
+            if j >= n:
+                break
+            if src[j] == "\n":      # blank line inside/after the block
+                look = j
+                # A blank line belongs to the block only if a deeper line follows
+                k_indent, k = indent, j
+                while k < n and src[k] == "\n":
+                    k_indent, k = self._measure_indent(src, k + 1)
+                if k >= n or k_indent <= note_indent:
+                    break
+                parts.append("")
+                pos = look
+                line += 1
+                continue
+            if indent <= note_indent:
+                break
+            line_end = src.find("\n", j)
+            if line_end == -1:
+                line_end = n
+            parts.append(src[j:line_end].strip())
+            pos = line_end
+            line += 1
+
+        self._emit(TokenType.NOTE, "\n".join(parts), start_line, col)
+        return pos, line, False
+
 
 
 # ============================================================================
 # PARSER
 # ============================================================================
 
-# Operator precedence levels
+# Operator precedence levels (same order as internal/parser/parser.go)
 class Precedence(Enum):
     LOWEST = 1
     OR = 2
@@ -668,12 +757,14 @@ class Precedence(Enum):
     NOT = 4
     EQUALS = 5       # ==, !=
     LESSGREATER = 6  # <, >, <=, >=
-    SUM = 7          # +, -, &
-    PRODUCT = 8      # *, /, %
-    PREFIX = 9       # -x, not x
-    CALL = 10        # func(x)
-    INDEX = 11       # arr[i]
-    DOT = 12         # obj.field
+    CONCAT = 7       # &
+    SUM = 8          # +, -
+    PRODUCT = 9      # *, /, //, %
+    POWER = 10       # **
+    PREFIX = 11      # -x, not x
+    CALL = 12        # func(x)
+    INDEX = 13       # arr[i], obj.field
+    DOT = 13
 
 PRECEDENCES: dict[TokenType, int] = {
     TokenType.OR: Precedence.OR.value,
@@ -684,16 +775,24 @@ PRECEDENCES: dict[TokenType, int] = {
     TokenType.GT: Precedence.LESSGREATER.value,
     TokenType.LT_EQ: Precedence.LESSGREATER.value,
     TokenType.GT_EQ: Precedence.LESSGREATER.value,
+    TokenType.AMPERSAND: Precedence.CONCAT.value,
     TokenType.PLUS: Precedence.SUM.value,
     TokenType.MINUS: Precedence.SUM.value,
-    TokenType.AMPERSAND: Precedence.SUM.value,
     TokenType.ASTERISK: Precedence.PRODUCT.value,
     TokenType.SLASH: Precedence.PRODUCT.value,
+    TokenType.INTDIV: Precedence.PRODUCT.value,
     TokenType.MODULO: Precedence.PRODUCT.value,
+    TokenType.POWER: Precedence.POWER.value,
     TokenType.LPAREN: Precedence.CALL.value,
     TokenType.LBRACKET: Precedence.INDEX.value,
-    TokenType.DOT: Precedence.DOT.value,
+    TokenType.DOT: Precedence.INDEX.value,
 }
+
+# Tokens that may follow `as` or start a module path
+TYPE_KEYWORDS = (
+    TokenType.INTEGER, TokenType.FLOAT_TYPE, TokenType.STRING_TYPE,
+    TokenType.BOOLEAN, TokenType.LIST, TokenType.TABLE,
+)
 
 
 class Parser:
@@ -705,6 +804,7 @@ class Parser:
         self.pos = 0
         self.errors: list[str] = []
         self._eq_is_comparison = False  # when True, = is equality (not assignment)
+        self._hold_newlines = 0  # >0 while parsing the body of an inline `if ... then`
 
     @property
     def cur(self) -> Token:
@@ -731,8 +831,26 @@ class Parser:
         return self.advance()
 
     def skip_newlines(self) -> None:
+        if self._hold_newlines:
+            return
         while self.cur.type == TokenType.NEWLINE:
             self.advance()
+
+    def _skip_comments_before(self, *tok_types: TokenType) -> None:
+        """Skip comments/newlines if they are all that separates us from one
+        of tok_types (e.g. a comment sitting between a block and its `else`).
+        """
+        pos = self.pos
+        while (pos < len(self.tokens) and self.tokens[pos].type in
+               (TokenType.REM, TokenType.NOTE, TokenType.NEWLINE)):
+            pos += 1
+        if pos < len(self.tokens) and self.tokens[pos].type in tok_types:
+            self.pos = pos
+
+    def _parse_inline_statement(self) -> BlockStatement:
+        """Parse one statement on the current line and wrap it in a block."""
+        stmt = self.parse_statement()
+        return BlockStatement(statements=[stmt] if stmt is not None else [])
 
     def parse(self) -> Program:
         """Parse the token stream into an AST."""
@@ -902,29 +1020,64 @@ class Parser:
         return params
 
     def parse_if_statement(self) -> IfStatement:
-        """Parse: if condition [then] / body / else ..."""
+        """Parse block form:   if condition / body / else / body
+           and inline form:    if condition then statement [else statement]
+        """
         self.advance()  # consume 'if'
         old_eq = self._eq_is_comparison
         self._eq_is_comparison = True
         condition = self.parse_expression(Precedence.LOWEST.value)
         self._eq_is_comparison = old_eq
-        # Consume optional 'then' keyword
+
+        inline = False
         if self.cur.type == TokenType.THEN:
             self.advance()
+            inline = self.cur.type != TokenType.NEWLINE
+
+        alternative = None
+        if inline:
+            # Single-line form. The inline statement consumes its own
+            # trailing newline, so an `else` can only follow on the same line
+            # if we stop it from doing so: check the token stream directly.
+            consequence = self._parse_inline_statement_no_newline()
+            if self.cur.type == TokenType.ELSE:
+                self.advance()
+                if self.cur.type == TokenType.IF:
+                    alternative = BlockStatement(
+                        statements=[self.parse_if_statement()])
+                else:
+                    alternative = self._parse_inline_statement()
+            else:
+                self.skip_newlines()
+            return IfStatement(condition=condition, consequence=consequence,
+                               alternative=alternative)
+
         self.skip_newlines()
         consequence = self.parse_block()
-        alternative = None
+        self._skip_comments_before(TokenType.ELSE)
         if self.cur.type == TokenType.ELSE:
             self.advance()
-            self.skip_newlines()
             if self.cur.type == TokenType.IF:
                 # else if -> nested IfStatement in a BlockStatement
                 nested = self.parse_if_statement()
                 alternative = BlockStatement(statements=[nested])
+            elif self.cur.type != TokenType.NEWLINE:
+                alternative = self._parse_inline_statement()
             else:
+                self.skip_newlines()
                 alternative = self.parse_block()
         return IfStatement(condition=condition, consequence=consequence,
                            alternative=alternative)
+
+    def _parse_inline_statement_no_newline(self) -> BlockStatement:
+        """Parse one statement but leave the parser on the same line, so the
+        caller can see a trailing `else`."""
+        self._hold_newlines += 1
+        try:
+            block = self._parse_inline_statement()
+        finally:
+            self._hold_newlines -= 1
+        return block
 
     def parse_choose_statement(self) -> ChooseStatement:
         """Parse: choose expr / choice val / ... / default ..."""
@@ -971,8 +1124,11 @@ class Parser:
         self.advance()  # consume 'loop'
         stmt = LoopStatement()
 
+        if self.cur.type in (TokenType.NEWLINE, TokenType.INDENT, TokenType.EOF):
+            # Infinite loop: bare `loop`
+            pass
         # Check for counting/iteration loop: next token is IDENT
-        if self.cur.type == TokenType.IDENT:
+        elif self.cur.type == TokenType.IDENT:
             var_name = self.cur.literal
             # Look ahead to see if it's 'from' or 'in'
             if self.peek.type == TokenType.FROM:
@@ -1017,18 +1173,34 @@ class Parser:
         handlers: list[HandleClause] = []
         ensure_block = None
 
+        self._skip_comments_before(TokenType.HANDLE, TokenType.ENSURE)
         while self.cur.type == TokenType.HANDLE:
             self.advance()
             error_name = None
             pattern = None
-            if self.cur.type == TokenType.IDENT:
-                error_name = self.cur.literal
-                self.advance()
+            if self.cur.type not in (TokenType.NEWLINE, TokenType.EOF,
+                                      TokenType.INDENT):
+                # handle "text"  /  handle err  /  handle err as string
+                pattern = self.parse_expression(Precedence.LOWEST.value)
+                if self.cur.type == TokenType.AS:
+                    self.advance()  # consume 'as'
+                    if (self.cur.type in TYPE_KEYWORDS or
+                            self.cur.type == TokenType.IDENT):
+                        self.advance()  # consume type name
+                    else:
+                        self.errors.append(
+                            f"Line {self.cur.line}: expected type name after "
+                            f"'as' in handle clause")
+                if isinstance(pattern, Identifier):
+                    # A bare name binds the error message; it is not a pattern
+                    error_name = pattern.value
+                    pattern = None
             self.skip_newlines()
             handler_body = self.parse_block()
             handlers.append(HandleClause(pattern=pattern,
                                           error_name=error_name,
                                           body=handler_body))
+            self._skip_comments_before(TokenType.HANDLE, TokenType.ENSURE)
 
         if self.cur.type == TokenType.ENSURE:
             self.advance()
@@ -1092,7 +1264,21 @@ class Parser:
             self.advance()
             self.skip_newlines()
             while self.cur.type not in (TokenType.DEDENT, TokenType.EOF):
-                if self.cur.type == TokenType.IDENT:
+                if self.cur.type == TokenType.BASED:
+                    # based on ParentRecord
+                    self.advance()
+                    if self.cur.type == TokenType.ON:
+                        self.advance()
+                    if self.cur.type == TokenType.IDENT:
+                        stmt.based_on.append(self.cur.literal)
+                        self.advance()
+                elif self.cur.type == TokenType.WITH:
+                    # with OtherRecord (composition)
+                    self.advance()
+                    if self.cur.type == TokenType.IDENT:
+                        stmt.with_records.append(self.cur.literal)
+                        self.advance()
+                elif self.cur.type == TokenType.IDENT:
                     field_name = self.cur.literal
                     self.advance()
                     type_name = ""
@@ -1157,7 +1343,8 @@ class Parser:
                     self.advance()
                     self.skip_newlines()
                     while self.cur.type not in (TokenType.DEDENT, TokenType.EOF):
-                        if self.cur.type == TokenType.IDENT:
+                        if (self.cur.type == TokenType.IDENT or
+                                self.cur.type in TYPE_KEYWORDS):
                             stmt.modules.append(self._parse_dotted_name())
                         else:
                             self.advance()
@@ -1195,7 +1382,7 @@ class Parser:
         self.advance()
         while self.cur.type == TokenType.DOT:
             self.advance()  # consume '.'
-            if self.cur.type in (TokenType.IDENT, TokenType.EOF):
+            if self.cur.literal and _is_letter(self.cur.literal[0]):
                 name += "." + self.cur.literal
                 self.advance()
             else:
@@ -1225,6 +1412,7 @@ class Parser:
         TokenType.STAR_ASSIGN: "*",
         TokenType.SLASH_ASSIGN: "/",
         TokenType.MOD_ASSIGN: "%",
+        TokenType.CONCAT_ASSIGN: "&",
     }
 
     def parse_expression_or_assignment(self) -> Statement:
@@ -1320,7 +1508,9 @@ class Parser:
 
         if tt == TokenType.NOT:
             self.advance()
-            right = self.parse_expression(Precedence.NOT.value)
+            # Same binding power as unary minus, as in the Go parser:
+            # `not a == b` means `(not a) == b`.
+            right = self.parse_expression(Precedence.PREFIX.value)
             return PrefixExpression(operator="not", right=right)
 
         if tt == TokenType.LPAREN:
@@ -1344,6 +1534,9 @@ class Parser:
         if tt == TokenType.LPAREN:
             # Function call
             self.advance()  # consume '('
+            if (self.cur.type == TokenType.IDENT and
+                    self.peek.type == TokenType.COLON):
+                return self._parse_record_literal(left)
             args = self._parse_expression_list(TokenType.RPAREN)
             self.expect(TokenType.RPAREN)
             return CallExpression(function=left, arguments=args)
@@ -1370,8 +1563,24 @@ class Parser:
         elif tt == TokenType.OR:
             op = "or"
         self.advance()
+        if tt == TokenType.POWER:
+            prec -= 1  # ** is right-associative
         right = self.parse_expression(prec)
         return InfixExpression(left=left, operator=op, right=right)
+
+    def _parse_record_literal(self, type_expr: Expression) -> RecordLiteral:
+        """Parse the fields of TypeName(field: value, ...); '(' is consumed."""
+        lit = RecordLiteral(type_name=type_expr)
+        while self.cur.type == TokenType.IDENT and self.peek.type == TokenType.COLON:
+            name = self.cur.literal
+            self.advance()  # field name
+            self.advance()  # ':'
+            lit.fields.append((name, self.parse_expression(Precedence.LOWEST.value)))
+            if self.cur.type != TokenType.COMMA:
+                break
+            self.advance()
+        self.expect(TokenType.RPAREN)
+        return lit
 
     def _parse_expression_list(self, end: TokenType) -> list[Expression]:
         """Parse a comma-separated list of expressions."""
@@ -1381,6 +1590,8 @@ class Parser:
         args.append(self.parse_expression(Precedence.LOWEST.value))
         while self.cur.type == TokenType.COMMA:
             self.advance()
+            if self.cur.type == end:
+                break
             args.append(self.parse_expression(Precedence.LOWEST.value))
         return args
 

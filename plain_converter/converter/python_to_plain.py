@@ -22,6 +22,41 @@ from plain_converter.utils.warnings import (
 )
 from plain_converter.utils.formatting import INDENT, format_output, find_long_lines
 from plain_converter.stdlib_mapping import load_python_to_plain
+from plain_converter.converter.plain_parser import KEYWORDS as PLAIN_KEYWORDS
+
+
+# Binding strength of PLAIN operators (internal/parser/parser.go).
+# Note `&` binds more loosely than `+`, and `not` binds as tightly as unary
+# minus -- both differ from Python.
+_PLAIN_PREC = {
+    "or": 2, "and": 3,
+    "==": 5, "!=": 5,
+    "<": 6, ">": 6, "<=": 6, ">=": 6,
+    "&": 7,
+    "+": 8, "-": 8,
+    "*": 9, "/": 9, "//": 9, "%": 9,
+    "**": 10,
+}
+_PREFIX_PREC = 11
+_ATOM_PREC = 20
+
+_ISINSTANCE_CHECKS = {
+    "int": "is_int", "float": "is_float", "str": "is_string",
+    "bool": "is_bool", "list": "is_list", "dict": "is_table",
+}
+
+
+def safe_plain_name(name: str) -> str:
+    """Make a Python name safe to use as a PLAIN identifier."""
+    if name in PLAIN_KEYWORDS:
+        return name + "_"
+    return name
+
+
+def escape_plain_string(text: str) -> str:
+    """Escape text for use inside a PLAIN "..." literal."""
+    return (text.replace("\\", "\\\\").replace('"', '\\"')
+            .replace("\n", "\\n").replace("\t", "\\t").replace("\r", "\\r"))
 
 
 class PythonToPlainConverter:
@@ -48,8 +83,13 @@ class PythonToPlainConverter:
         self._stdlib_modules: set[str] = {
             "math", "random", "os", "sys", "json", "typing", "dataclasses",
             "collections", "itertools", "functools", "re", "datetime", "time",
-            "pathlib", "io", "copy", "string", "abc", "enum",
+            "pathlib", "io", "copy", "string", "abc", "enum", "shutil",
         }
+        # (id of a statement list, index in it) -> names to declare first
+        self._hoists: dict[tuple[int, int], list[str]] = {}
+        # Functions/classes defined or imported in the file being converted
+        self._defined_names: set[str] = set()
+        self._warned_calls: set[str] = set()
 
     def convert(self, source: str) -> ConversionResult:
         """Convert Python source code to PLAIN.
@@ -73,6 +113,17 @@ class PythonToPlainConverter:
             return self.result
 
         lines = []
+
+        self._hoists = {}
+        self._warned_calls = set()
+        self._defined_names = set()
+        for sub in ast.walk(tree):
+            if isinstance(sub, (ast.FunctionDef, ast.ClassDef)):
+                self._defined_names.add(sub.name)
+            elif isinstance(sub, (ast.Import, ast.ImportFrom)):
+                for alias in sub.names:
+                    self._defined_names.add(alias.asname or alias.name)
+        self._plan_declarations(tree.body)
 
         # Preserve leading comments
         if self.preserve_comments:
@@ -230,14 +281,156 @@ class PythonToPlainConverter:
                 return True
         return False
 
+    @staticmethod
+    def _is_bare_main_call(body: list[ast.stmt]) -> bool:
+        """True if body is just `main()`."""
+        return (len(body) == 1 and isinstance(body[0], ast.Expr)
+                and isinstance(body[0].value, ast.Call)
+                and isinstance(body[0].value.func, ast.Name)
+                and body[0].value.func.id == "main"
+                and not body[0].value.args and not body[0].value.keywords)
+
+    # ── Variable scoping ────────────────────────────────────────
+
+    _CONST_NAME = staticmethod(
+        lambda name: name.isupper() and (len(name) > 1 or '_' in name))
+
+    def _plan_declarations(self, root: list[ast.stmt]) -> None:
+        """Work out where variables must be declared.
+
+        Python variables live for the whole function; PLAIN variables live
+        only inside the block (if/loop/attempt body) that declares them. A
+        variable first assigned inside a block but also used outside it must
+        therefore be declared earlier, in the innermost block that encloses
+        every use. Those early declarations are recorded in self._hoists.
+        """
+        occurrences: dict[str, list[tuple]] = {}   # name -> block paths
+        assigned: set[str] = set()
+        skip: set[str] = set()
+        nested: list[list[ast.stmt]] = []
+
+        def visit_expr(node: ast.AST, path: tuple) -> None:
+            for sub in ast.walk(node):
+                if isinstance(sub, ast.Name):
+                    occurrences.setdefault(sub.id, []).append(path)
+                elif isinstance(sub, (ast.ListComp, ast.SetComp, ast.DictComp,
+                                      ast.GeneratorExp)):
+                    for gen in sub.generators:
+                        for t in ast.walk(gen.target):
+                            if isinstance(t, ast.Name):
+                                skip.add(t.id)
+
+        def visit_block(stmts: list[ast.stmt], path: tuple) -> None:
+            for index, stmt in enumerate(stmts):
+                here = path + ((id(stmts), index),)
+                if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    nested.append(stmt.body)
+                    continue
+                if isinstance(stmt, ast.ClassDef):
+                    for item in stmt.body:
+                        if isinstance(item, ast.FunctionDef):
+                            nested.append(item.body)
+                    continue
+                if isinstance(stmt, (ast.Global, ast.Nonlocal)):
+                    skip.update(stmt.names)
+                    continue
+                if isinstance(stmt, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
+                    targets = stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target]
+                    for t in targets:
+                        if isinstance(t, ast.Name):
+                            assigned.add(t.id)
+                if isinstance(stmt, (ast.For, ast.AsyncFor)):
+                    for t in ast.walk(stmt.target):
+                        if isinstance(t, ast.Name):
+                            skip.add(t.id)
+                    visit_expr(stmt.iter, here)
+                elif isinstance(stmt, ast.Try):
+                    for handler in stmt.handlers:
+                        if handler.name:
+                            skip.add(handler.name)
+                else:
+                    for field, value in ast.iter_fields(stmt):
+                        if field in ("body", "orelse", "finalbody", "handlers", "cases"):
+                            continue
+                        for item in (value if isinstance(value, list) else [value]):
+                            if isinstance(item, ast.AST):
+                                visit_expr(item, here)
+                # Nested blocks
+                blocks: list[list[ast.stmt]] = []
+                for field in ("body", "orelse", "finalbody"):
+                    value = getattr(stmt, field, None)
+                    if isinstance(value, list) and value and isinstance(value[0], ast.stmt):
+                        blocks.append(value)
+                for handler in getattr(stmt, "handlers", []) or []:
+                    blocks.append(handler.body)
+                for case in getattr(stmt, "cases", []) or []:
+                    blocks.append(case.body)
+                for block in blocks:
+                    visit_block(block, here)
+
+        visit_block(root, ())
+
+        for name in assigned - skip:
+            if self._CONST_NAME(name):
+                continue
+            paths = occurrences.get(name, [])
+            if not paths:
+                continue
+            # Walk down from the outermost block while every use is still
+            # inside the same block. `depth` ends as the level of the
+            # innermost block that contains all of them.
+            depth = 0
+            while True:
+                if any(len(path) <= depth for path in paths):
+                    break
+                if len({path[depth][0] for path in paths}) != 1:
+                    break
+                depth += 1
+                if len({path[depth - 1][1] for path in paths}) != 1:
+                    break  # spread over several statements of this block
+            if depth == 0:
+                continue
+            block_id = paths[0][depth - 1][0]
+            # Declare just before the first statement there that mentions it
+            index = min(path[depth - 1][1] for path in paths)
+            self._hoists.setdefault((block_id, index), []).append(name)
+
+        for body in nested:
+            self._plan_declarations(body)
+
+    @staticmethod
+    def _declares_directly(stmt: ast.stmt, name: str) -> bool:
+        """True if stmt is itself `name = value` (so it can carry the var)."""
+        if isinstance(stmt, ast.Assign):
+            return any(isinstance(t, ast.Name) and t.id == name for t in stmt.targets)
+        if isinstance(stmt, ast.AnnAssign):
+            return isinstance(stmt.target, ast.Name) and stmt.target.id == name
+        return False
+
     # ── Body conversion ─────────────────────────────────────────
 
     def _convert_body(self, stmts: list[ast.stmt],
                       indent_level: int) -> list[str]:
         """Convert a list of statements to PLAIN lines."""
+        # Each statement list is a PLAIN block with its own variables
+        self._push_scope()
+        try:
+            return self._convert_body_in_scope(stmts, indent_level)
+        finally:
+            self._pop_scope()
+
+    def _convert_body_in_scope(self, stmts: list[ast.stmt],
+                               indent_level: int) -> list[str]:
         lines = []
         prev_stmt = None
         for i, stmt in enumerate(stmts):
+            for name in self._hoists.get((id(stmts), i), []):
+                pname = safe_plain_name(name)
+                if self._is_declared(pname) or self._declares_directly(stmt, name):
+                    continue
+                # Used outside the block that first assigns it
+                lines.append(f"{INDENT * indent_level}var {pname} = null")
+                self._declare(pname)
             # Add blank line between function defs, or before first non-import
             if isinstance(stmt, (ast.FunctionDef, ast.ClassDef)):
                 if prev_stmt is not None and not isinstance(prev_stmt, (ast.FunctionDef, ast.ClassDef)):
@@ -270,6 +463,10 @@ class PythonToPlainConverter:
         if isinstance(node, ast.If):
             # Check for if __name__ == "__main__" pattern
             if self._is_main_guard(node):
+                if self._is_bare_main_call(node.body):
+                    # PLAIN runs task Main() by itself; calling it again
+                    # here would run the program twice.
+                    return []
                 # Just emit the body as top-level code
                 return self._convert_body(node.body, indent)
             return self._convert_if(node, indent)
@@ -298,7 +495,10 @@ class PythonToPlainConverter:
         if isinstance(node, ast.ClassDef):
             return self._convert_class_def(node, indent)
         if isinstance(node, ast.Global):
-            return []  # Skip global statements
+            # Assignments to these names update the module-level variable
+            for name in node.names:
+                self._declare(safe_plain_name(name))
+            return []
         if isinstance(node, ast.Nonlocal):
             return []  # Skip nonlocal statements
         # Handle Python 3.10+ match/case statements
@@ -323,7 +523,7 @@ class PythonToPlainConverter:
 
         for target in node.targets:
             if isinstance(target, ast.Name):
-                name = target.id
+                name = safe_plain_name(target.id)
                 # Check if this is a constant (UPPER_SNAKE_CASE)
                 if name.isupper() and '_' in name or (name.isupper() and len(name) > 1):
                     inferred = self._infer_type(node.value)
@@ -366,15 +566,21 @@ class PythonToPlainConverter:
         """Convert augmented assignment (+=, -=, etc.)."""
         prefix = INDENT * indent
         target = self._convert_expr(node.target)
-        value = self._convert_expr(node.value)
         op = self._convert_binop(node.op)
+        if isinstance(node.op, ast.Add) and self._is_string_expr(node.value):
+            op = "&"
+        if op in ("+", "-", "*", "/", "%", "&"):
+            # PLAIN has these compound assignments too
+            return [f"{prefix}{target} {op}= {self._convert_expr(node.value)}"]
+        prec = _PLAIN_PREC.get(op, 9)
+        value = self._operand(node.value, prec, strict=True)
         return [f"{prefix}{target} = {target} {op} {value}"]
 
     def _convert_ann_assign(self, node: ast.AnnAssign, indent: int) -> list[str]:
         """Convert annotated assignment (x: int = 5) to PLAIN with type."""
         prefix = INDENT * indent
         if node.target and isinstance(node.target, ast.Name):
-            name = node.target.id
+            name = safe_plain_name(node.target.id)
             plain_type = self._convert_type_annotation(node.annotation)
             type_suffix = f" as {plain_type}" if plain_type else ""
 
@@ -444,14 +650,14 @@ class PythonToPlainConverter:
         self._push_scope()
         # Declare parameters in scope
         for arg in node.args.args:
-            self._declare(arg.arg)
+            self._declare(safe_plain_name(arg.arg))
 
         # Convert function body (skip docstring if present)
         body = node.body
         if docstring and body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant):
             body = body[1:]  # Skip docstring node
 
-        body_lines = self._convert_body(body, indent + 1)
+        body_lines = self._convert_block(body, indent + 1)
         lines.extend(body_lines)
 
         self._pop_scope()
@@ -473,9 +679,9 @@ class PythonToPlainConverter:
                 continue
             if arg.annotation:
                 plain_type = self._convert_type_annotation(arg.annotation)
-                params.append(f"{arg.arg} as {plain_type}")
+                params.append(f"{safe_plain_name(arg.arg)} as {plain_type}")
             else:
-                params.append(arg.arg)
+                params.append(safe_plain_name(arg.arg))
         return ", ".join(params)
 
     def _convert_return(self, node: ast.Return, indent: int) -> list[str]:
@@ -509,27 +715,33 @@ class PythonToPlainConverter:
         return count
 
     def _convert_if_simple(self, node: ast.If, indent: int) -> list[str]:
-        """Convert if/elif/else using PLAIN if/else syntax."""
+        """Convert if/elif/else using PLAIN if/else syntax.
+
+        PLAIN has no `else if`: an else must be followed by a new line, so
+        each elif becomes an `if` nested inside the `else` block.
+        """
         prefix = INDENT * indent
         lines = []
 
         cond = self._convert_expr(node.test)
         lines.append(f"{prefix}if {cond}")
-        lines.extend(self._convert_body(node.body, indent + 1))
+        lines.extend(self._convert_block(node.body, indent + 1))
 
         orelse = node.orelse
-        while orelse:
+        if orelse:
+            lines.append(f"{prefix}else")
             if len(orelse) == 1 and isinstance(orelse[0], ast.If):
-                elif_node = orelse[0]
-                cond = self._convert_expr(elif_node.test)
-                lines.append(f"{prefix}else if {cond}")
-                lines.extend(self._convert_body(elif_node.body, indent + 1))
-                orelse = elif_node.orelse
+                lines.extend(self._convert_if_simple(orelse[0], indent + 1))
             else:
-                lines.append(f"{prefix}else")
-                lines.extend(self._convert_body(orelse, indent + 1))
-                break
+                lines.extend(self._convert_block(orelse, indent + 1))
 
+        return lines
+
+    def _convert_block(self, stmts: list[ast.stmt], indent: int) -> list[str]:
+        """Convert a block body; PLAIN blocks may not be empty."""
+        lines = self._convert_body(stmts, indent)
+        if not any(line.strip() for line in lines):
+            lines = [f"{INDENT * indent}rem: (empty)"]
         return lines
 
     def _convert_if_as_choose(self, node: ast.If, indent: int) -> list[str]:
@@ -658,8 +870,11 @@ class PythonToPlainConverter:
         elif len(args) == 3:
             # range(start, stop, step) -> loop target from start to stop - 1 step s
             start = self._convert_expr(args[0])
-            stop_str = self._range_stop_to_inclusive(args[1])
             step = self._convert_expr(args[2])
+            if (isinstance(args[2], ast.UnaryOp) and isinstance(args[2].op, ast.USub)):
+                stop_str = self._range_stop_to_inclusive_down(args[1])
+            else:
+                stop_str = self._range_stop_to_inclusive(args[1])
             lines = [f"{prefix}loop {target} from {start} to {stop_str} step {step}"]
         else:
             lines = [f"{prefix}rem: UNSUPPORTED range() with {len(args)} args"]
@@ -688,6 +903,20 @@ class PythonToPlainConverter:
         stop = self._convert_expr(stop_node)
         return f"{stop} - 1"
 
+    def _range_stop_to_inclusive_down(self, stop_node: ast.expr) -> str:
+        """Counting down, the last value reached is stop + 1."""
+        if isinstance(stop_node, ast.Constant) and isinstance(stop_node.value, int):
+            return str(stop_node.value + 1)
+        if (isinstance(stop_node, ast.UnaryOp) and isinstance(stop_node.op, ast.USub)
+                and isinstance(stop_node.operand, ast.Constant)
+                and isinstance(stop_node.operand.value, int)):
+            return str(-stop_node.operand.value + 1)
+        if (isinstance(stop_node, ast.BinOp) and isinstance(stop_node.op, ast.Sub)
+                and isinstance(stop_node.right, ast.Constant)
+                and stop_node.right.value == 1):
+            return self._convert_expr(stop_node.left)
+        return f"{self._operand(stop_node, _PLAIN_PREC['+'])} + 1"
+
     def _convert_while(self, node: ast.While, indent: int) -> list[str]:
         """Convert while loop to PLAIN loop."""
         prefix = INDENT * indent
@@ -714,11 +943,27 @@ class PythonToPlainConverter:
         lines.append(f"{prefix}attempt")
         lines.extend(self._convert_body(node.body, indent + 1))
 
-        for handler in node.handlers:
-            lines.append(f"{prefix}handle")
+        if len(node.handlers) > 1:
+            self.result.add_warning(
+                WarningCategory.LOSSY_CONVERSION,
+                "Multiple except clauses: PLAIN matches handlers by error "
+                "message text, not exception type, so only the first is kept",
+                line=node.lineno,
+                suggestion='Use handle "text" clauses to tell errors apart',
+            )
+        for handler in node.handlers[:1]:
+            body = handler.body
+            self._push_scope()
             if handler.name:
-                lines.append(f"{prefix}{INDENT}rem: caught as {handler.name}")
-            lines.extend(self._convert_body(handler.body, indent + 1))
+                # `handle name` binds the error message (already text) to name
+                lines.append(f"{prefix}handle {safe_plain_name(handler.name)}")
+                self._declare(safe_plain_name(handler.name))
+                body = [st for st in body
+                        if not self._is_str_rebind(st, handler.name)] or [ast.Pass()]
+            else:
+                lines.append(f"{prefix}handle")
+            lines.extend(self._convert_block(body, indent + 1))
+            self._pop_scope()
 
         if node.finalbody:
             lines.append(f"{prefix}ensure")
@@ -726,6 +971,19 @@ class PythonToPlainConverter:
 
         self.result.increment_stat("error_handling_converted")
         return lines
+
+    @staticmethod
+    def _is_str_rebind(stmt: ast.stmt, name: str) -> bool:
+        """True for `name = str(name)`, a no-op in PLAIN handlers."""
+        return (isinstance(stmt, ast.Assign) and len(stmt.targets) == 1
+                and isinstance(stmt.targets[0], ast.Name)
+                and stmt.targets[0].id == name
+                and isinstance(stmt.value, ast.Call)
+                and isinstance(stmt.value.func, ast.Name)
+                and stmt.value.func.id == "str"
+                and len(stmt.value.args) == 1
+                and isinstance(stmt.value.args[0], ast.Name)
+                and stmt.value.args[0].id == name)
 
     def _convert_raise(self, node: ast.Raise, indent: int) -> list[str]:
         """Convert raise to abort."""
@@ -921,14 +1179,14 @@ class PythonToPlainConverter:
         if node.value is None:
             return "null"
         if isinstance(node.value, str):
-            return f'"{node.value}"'
+            return f'"{escape_plain_string(node.value)}"'
         return str(node.value)
 
     def _convert_name(self, node: ast.Name) -> str:
         """Convert a name reference."""
         # Map Python built-in constants
         mapping = {"True": "true", "False": "false", "None": "null"}
-        return mapping.get(node.id, node.id)
+        return mapping.get(node.id) or safe_plain_name(node.id)
 
     def _convert_binop(self, op: ast.operator) -> str:
         """Convert a binary operator to its string representation."""
@@ -940,17 +1198,58 @@ class PythonToPlainConverter:
         }
         return ops.get(type(op), "?")
 
+    def _binop_symbol(self, node: ast.BinOp) -> str:
+        """PLAIN operator for a Python binary operation."""
+        # String concatenation with + becomes &
+        if isinstance(node.op, ast.Add) and self._is_string_expr(node):
+            return "&"
+        return self._convert_binop(node.op)
+
+    def _plain_prec(self, node: ast.expr) -> int:
+        """Binding strength of the PLAIN code a Python expression becomes."""
+        if isinstance(node, ast.BinOp):
+            return _PLAIN_PREC.get(self._binop_symbol(node), 9)
+        if isinstance(node, ast.BoolOp):
+            return _PLAIN_PREC["and" if isinstance(node.op, ast.And) else "or"]
+        if isinstance(node, ast.Compare):
+            if len(node.ops) > 1:
+                return _PLAIN_PREC["and"]
+            if isinstance(node.ops[0], ast.In):
+                return _ATOM_PREC
+            if isinstance(node.ops[0], ast.NotIn):
+                return _PREFIX_PREC
+            return _PLAIN_PREC.get(self._convert_cmpop(node.ops[0]), 5)
+        if isinstance(node, ast.UnaryOp):
+            if isinstance(node.op, ast.UAdd):
+                return self._plain_prec(node.operand)
+            return _PREFIX_PREC
+        if isinstance(node, ast.IfExp):
+            return 0
+        return _ATOM_PREC
+
+    def _operand(self, node: ast.expr, min_prec: int, strict: bool = False) -> str:
+        """Convert node, adding parentheses if PLAIN would otherwise group
+        it differently than Python did."""
+        text = self._convert_expr(node)
+        prec = self._plain_prec(node)
+        if prec < min_prec or (strict and prec == min_prec):
+            return f"({text})"
+        return text
+
     def _convert_binop_expr(self, node: ast.BinOp) -> str:
         """Convert a binary operation expression."""
-        left = self._convert_expr(node.left)
-        right = self._convert_expr(node.right)
-        op = self._convert_binop(node.op)
-
-        # Special case: string concatenation with + -> &
-        if isinstance(node.op, ast.Add):
-            if self._is_string_expr(node.left) or self._is_string_expr(node.right):
-                op = "&"
-
+        op = self._binop_symbol(node)
+        if op in ("|", "^", "<<", ">>", "?") or (
+                op == "&" and isinstance(node.op, ast.BitAnd)):
+            self.result.add_warning(
+                WarningCategory.UNSUPPORTED_FEATURE,
+                "Bitwise operators are not supported in PLAIN",
+                line=getattr(node, 'lineno', None),
+            )
+        prec = _PLAIN_PREC.get(op, 9)
+        right_assoc = op == "**"
+        left = self._operand(node.left, prec, strict=right_assoc)
+        right = self._operand(node.right, prec, strict=not right_assoc)
         return f"{left} {op} {right}"
 
     def _is_string_expr(self, node: ast.expr) -> bool:
@@ -959,47 +1258,58 @@ class PythonToPlainConverter:
             return True
         if isinstance(node, (ast.JoinedStr, ast.FormattedValue)):
             return True
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            return (self._is_string_expr(node.left)
+                    or self._is_string_expr(node.right))
         if isinstance(node, ast.Call):
             name = self._get_call_name(node)
-            if name in ("str", "to_string"):
+            if name in ("str", "to_string", "upper", "lower", "strip",
+                        "join", "replace", "chr"):
                 return True
         return False
 
     def _convert_unaryop(self, node: ast.UnaryOp) -> str:
         """Convert unary operation."""
-        operand = self._convert_expr(node.operand)
+        if isinstance(node.op, ast.UAdd):
+            return self._convert_expr(node.operand)
+        # PLAIN's `not` and unary minus bind tighter than every binary
+        # operator, so `not a == b` would mean `(not a) == b`.
+        operand = self._operand(node.operand, _PREFIX_PREC)
         if isinstance(node.op, ast.Not):
             return f"not {operand}"
         if isinstance(node.op, ast.USub):
             return f"-{operand}"
-        if isinstance(node.op, ast.UAdd):
-            return f"+{operand}"
-        if isinstance(node.op, ast.Invert):
-            return f"~{operand}"
-        return operand
+        self.result.add_warning(
+            WarningCategory.UNSUPPORTED_FEATURE,
+            "Bitwise operators are not supported in PLAIN",
+            line=getattr(node, 'lineno', None),
+        )
+        return f"~{operand}"
 
     def _convert_boolop(self, node: ast.BoolOp) -> str:
         """Convert boolean operation (and/or)."""
         op = "and" if isinstance(node.op, ast.And) else "or"
-        parts = [self._convert_expr(v) for v in node.values]
+        parts = [self._operand(v, _PLAIN_PREC[op]) for v in node.values]
         return f" {op} ".join(parts)
 
     def _convert_compare(self, node: ast.Compare) -> str:
         """Convert comparison expression."""
-        parts = [self._convert_expr(node.left)]
-        for op, comparator in zip(node.ops, node.comparators):
+        operands = [node.left] + list(node.comparators)
+        pieces = []
+        for i, op in enumerate(node.ops):
+            left, right = operands[i], operands[i + 1]
+            # 'in' operator -> contains()
+            if isinstance(op, (ast.In, ast.NotIn)):
+                call = (f"contains({self._convert_expr(right)}, "
+                        f"{self._convert_expr(left)})")
+                pieces.append(call if isinstance(op, ast.In) else f"not {call}")
+                continue
             op_str = self._convert_cmpop(op)
-            comp_str = self._convert_expr(comparator)
-
-            # Special case: 'in' operator -> contains()
-            if isinstance(op, ast.In):
-                return f"contains({comp_str}, {parts[0]})"
-            if isinstance(op, ast.NotIn):
-                return f"not contains({comp_str}, {parts[0]})"
-
-            parts.append(op_str)
-            parts.append(comp_str)
-        return " ".join(parts)
+            prec = _PLAIN_PREC.get(op_str, 5)
+            pieces.append(f"{self._operand(left, prec, strict=True)} {op_str} "
+                          f"{self._operand(right, prec, strict=True)}")
+        # Python chains comparisons (a < b < c); PLAIN does not
+        return " and ".join(pieces)
 
     def _convert_cmpop(self, op: ast.cmpop) -> str:
         """Convert comparison operator."""
@@ -1025,16 +1335,52 @@ class PythonToPlainConverter:
         if isinstance(node.func, ast.Name):
             func_name = node.func.id
 
+        if func_name in ("list", "tuple") and len(args) == 1 and not kwargs:
+            # PLAIN's keys(), values(), split()... already return lists
+            return args[0]
+
+        if func_name == "isinstance" and len(node.args) == 2:
+            checked = self._convert_isinstance(node)
+            if checked:
+                return checked
+
         # Check stdlib mapping
         mapped = self._map_builtin_call(func_name, args)
         if mapped:
             return mapped
+
+        if func_name and func_name not in self._defined_names and func_name.islower():
+            # Not defined in this file: a Python built-in with no PLAIN
+            # mapping. Renaming it to a task name would only hide that.
+            if func_name not in self._warned_calls:
+                self._warned_calls.add(func_name)
+                self.result.add_warning(
+                    WarningCategory.MANUAL_FIX_NEEDED,
+                    f"'{func_name}()' is not defined in this file and has no "
+                    f"PLAIN equivalent in the converter's mapping; copied as-is",
+                    line=getattr(node, 'lineno', None),
+                )
+            return f"{safe_plain_name(func_name)}({', '.join(args + kwargs)})"
 
         # Convert function name to PascalCase for user-defined functions
         plain_name = python_func_to_plain_task(func_name) if func_name else self._convert_expr(node.func)
 
         all_args = args + kwargs
         return f"{plain_name}({', '.join(all_args)})"
+
+    def _convert_isinstance(self, node: ast.Call) -> str | None:
+        """isinstance(x, int) -> is_int(x)"""
+        type_node = node.args[1]
+        type_nodes = type_node.elts if isinstance(type_node, ast.Tuple) else [type_node]
+        value = self._convert_expr(node.args[0])
+        checks = []
+        for t in type_nodes:
+            if not (isinstance(t, ast.Name) and t.id in _ISINSTANCE_CHECKS):
+                return None
+            checks.append(f"{_ISINSTANCE_CHECKS[t.id]}({value})")
+        if len(checks) == 1:
+            return checks[0]
+        return "(" + " or ".join(checks) + ")"
 
     def _map_builtin_call(self, func_name: str, args: list[str]) -> str | None:
         """Map a Python builtin function to PLAIN equivalent."""
@@ -1062,6 +1408,21 @@ class PythonToPlainConverter:
         if isinstance(node.func.value, ast.Name):
             module_name = node.func.value.id
             qualified = f"{module_name}.{method}"
+            if qualified == "time.time" and not node.args:
+                # Python: seconds (float). PLAIN: whole milliseconds.
+                return "(time() / 1000)"
+            if (qualified == "os.system" and len(node.args) == 1
+                    and isinstance(node.args[0], ast.Constant)
+                    and node.args[0].value in ("clear", "cls")):
+                return "clear()"
+            if qualified == "time.sleep" and len(node.args) == 1:
+                # Python sleeps in seconds, PLAIN in whole milliseconds
+                arg = node.args[0]
+                if (isinstance(arg, ast.Constant)
+                        and isinstance(arg.value, (int, float))
+                        and not isinstance(arg.value, bool)):
+                    return f"sleep({round(arg.value * 1000)})"
+                return f"sleep(to_int({self._operand(arg, _PLAIN_PREC['*'])} * 1000))"
             for category in ("math_module", "random_module", "os_module"):
                 cat = self.stdlib_map.get(category, {})
                 mapping = cat.get(qualified)
@@ -1105,19 +1466,57 @@ class PythonToPlainConverter:
                     return f"{plain_name}({', '.join(all_args)})"
 
         # Fallback: keep as method call notation or convert
+        if method not in self._warned_calls:
+            self._warned_calls.add(method)
+            self.result.add_warning(
+                WarningCategory.MANUAL_FIX_NEEDED,
+                f"Method '.{method}()' has no PLAIN equivalent in the "
+                f"converter's mapping; written as {method}(object, ...)",
+                line=getattr(node, 'lineno', None),
+            )
         all_args = [obj] + args + kwargs
         return f"{method}({', '.join(all_args)})"
 
     def _convert_attribute(self, node: ast.Attribute) -> str:
         """Convert attribute access."""
-        value = self._convert_expr(node.value)
-        return f"{value}.{node.attr}"
+        value = self._operand(node.value, _ATOM_PREC)
+        return f"{value}.{safe_plain_name(node.attr)}"
 
     def _convert_subscript(self, node: ast.Subscript) -> str:
         """Convert subscript/indexing."""
-        value = self._convert_expr(node.value)
-        slice_str = self._convert_expr(node.slice)
-        return f"{value}[{slice_str}]"
+        value = self._operand(node.value, _ATOM_PREC)
+        if isinstance(node.slice, ast.Slice):
+            return self._convert_slice(node, value)
+        index = node.slice
+        if (isinstance(index, ast.UnaryOp) and isinstance(index.op, ast.USub)
+                and isinstance(index.operand, ast.Constant)
+                and isinstance(index.operand.value, int)):
+            # PLAIN does not count from the end for negative indexes
+            return f"{value}[len({value}) - {index.operand.value}]"
+        return f"{value}[{self._convert_expr(index)}]"
+
+    def _convert_slice(self, node: ast.Subscript, value: str) -> str:
+        """Convert s[a:b] to substring(s, a, b)."""
+        sl = node.slice
+
+        def bound(part: ast.expr | None, default: str) -> str:
+            if part is None:
+                return default
+            if (isinstance(part, ast.UnaryOp) and isinstance(part.op, ast.USub)
+                    and isinstance(part.operand, ast.Constant)):
+                return f"len({value}) - {part.operand.value}"
+            return self._convert_expr(part)
+
+        message = "Slice converted to substring(), which only works on strings"
+        if sl.step is not None:
+            message = "Slice step is not supported in PLAIN and was dropped"
+        self.result.add_warning(
+            WarningCategory.LOSSY_CONVERSION, message,
+            line=getattr(node, 'lineno', None),
+            suggestion="For a list, build the new list with a loop",
+        )
+        return (f"substring({value}, {bound(sl.lower, '0')}, "
+                f"{bound(sl.upper, f'len({value})')})")
 
     def _convert_list(self, node: ast.List) -> str:
         """Convert list literal."""
@@ -1148,12 +1547,21 @@ class PythonToPlainConverter:
         parts = []
         for value in node.values:
             if isinstance(value, ast.Constant) and isinstance(value.value, str):
-                parts.append(value.value)
+                parts.append(escape_plain_string(value.value))
             elif isinstance(value, ast.FormattedValue):
+                if value.format_spec is not None or value.conversion != -1:
+                    self.result.add_warning(
+                        WarningCategory.LOSSY_CONVERSION,
+                        "f-string format specifier dropped "
+                        "(PLAIN v-strings have none)",
+                        line=getattr(node, 'lineno', None),
+                    )
+                # The whole v-string is one PLAIN string literal, so quotes
+                # inside an embedded expression must be escaped as well.
                 expr = self._convert_expr(value.value)
-                parts.append(f"{{{expr}}}")
+                parts.append("{" + escape_plain_string(expr) + "}")
             else:
-                parts.append(self._convert_expr(value))
+                parts.append(escape_plain_string(self._convert_expr(value)))
         return 'v"' + ''.join(parts) + '"'
 
     def _convert_formatted_value(self, node: ast.FormattedValue) -> str:

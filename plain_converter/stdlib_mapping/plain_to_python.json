@@ -1,7 +1,6 @@
 {
     "_description": "Mapping of PLAIN standard library functions to Python equivalents",
     "_format": "Each entry maps a PLAIN function to its Python equivalent with metadata",
-
     "console_io": {
         "display": {
             "python_name": "print",
@@ -22,7 +21,6 @@
             "notes": "Platform-dependent"
         }
     },
-
     "type_conversion": {
         "to_string": {
             "python_name": "str",
@@ -55,7 +53,6 @@
             "import_required": null
         }
     },
-
     "type_checking": {
         "is_int": {
             "python_name": "isinstance",
@@ -100,7 +97,6 @@
             "import_required": null
         }
     },
-
     "math_functions": {
         "abs": {
             "python_name": "abs",
@@ -176,7 +172,6 @@
             "import_required": "random"
         }
     },
-
     "string_functions": {
         "length": {
             "python_name": "len",
@@ -265,7 +260,6 @@
             "import_required": null
         }
     },
-
     "list_functions": {
         "append": {
             "python_name": "append",
@@ -316,7 +310,6 @@
             "notes": "sum(lst) -> sum(lst)"
         }
     },
-
     "table_functions": {
         "keys": {
             "python_name": "keys",
@@ -340,7 +333,6 @@
             "notes": "has_key(tbl, key) -> key in tbl"
         }
     },
-
     "file_io": {
         "read_file": {
             "python_name": null,
@@ -363,13 +355,13 @@
         "read_lines": {
             "python_name": null,
             "call_style": "special",
-            "python_template": "open({0}).readlines()",
+            "python_template": "open({0}).read().splitlines()",
             "import_required": null
         },
         "write_lines": {
             "python_name": null,
             "call_style": "special",
-            "python_template": "open({0}, 'w').writelines({1})",
+            "python_template": "open({0}, 'w').write(\"\\n\".join({1}) + \"\\n\")",
             "import_required": null
         },
         "file_exists": {
@@ -392,6 +384,116 @@
             "call_style": "function",
             "import_required": "shutil"
         }
+    },
+    "additional_builtins": {
+        "len": {
+            "python_name": "len",
+            "call_style": "function",
+            "import_required": null
+        },
+        "mod": {
+            "python_name": null,
+            "call_style": "special",
+            "python_template": "{0} % {1}",
+            "import_required": null
+        },
+        "log": {
+            "python_name": "math.log",
+            "call_style": "function",
+            "import_required": "math"
+        },
+        "log2": {
+            "python_name": "math.log2",
+            "call_style": "function",
+            "import_required": "math"
+        },
+        "log10": {
+            "python_name": "math.log10",
+            "call_style": "function",
+            "import_required": "math"
+        },
+        "exp": {
+            "python_name": "math.exp",
+            "call_style": "function",
+            "import_required": "math"
+        },
+        "asin": {
+            "python_name": "math.asin",
+            "call_style": "function",
+            "import_required": "math"
+        },
+        "acos": {
+            "python_name": "math.acos",
+            "call_style": "function",
+            "import_required": "math"
+        },
+        "atan": {
+            "python_name": "math.atan",
+            "call_style": "function",
+            "import_required": "math"
+        },
+        "atan2": {
+            "python_name": "math.atan2",
+            "call_style": "function",
+            "import_required": "math"
+        },
+        "random_choice": {
+            "python_name": "random.choice",
+            "call_style": "function",
+            "import_required": "random"
+        },
+        "sleep": {
+            "python_name": null,
+            "call_style": "special",
+            "python_template": "time.sleep({0} / 1000)",
+            "import_required": "time"
+        },
+        "time": {
+            "python_name": "int(time.time() * 1000)",
+            "call_style": "special",
+            "import_required": "time",
+            "notes": "milliseconds since the epoch"
+        },
+        "file_size": {
+            "python_name": "os.path.getsize",
+            "call_style": "function",
+            "import_required": "os"
+        },
+        "dir_exists": {
+            "python_name": "os.path.isdir",
+            "call_style": "function",
+            "import_required": "os"
+        },
+        "create_dir": {
+            "python_name": "os.mkdir",
+            "call_style": "function",
+            "import_required": "os"
+        },
+        "delete_dir": {
+            "python_name": "os.rmdir",
+            "call_style": "function",
+            "import_required": "os"
+        },
+        "list_dir": {
+            "python_name": "os.listdir",
+            "call_style": "function",
+            "import_required": "os"
+        },
+        "join_path": {
+            "python_name": "os.path.join",
+            "call_style": "function",
+            "import_required": "os"
+        },
+        "absolute_path": {
+            "python_name": "os.path.abspath",
+            "call_style": "function",
+            "import_required": "os"
+        },
+        "get_extension": {
+            "python_name": null,
+            "call_style": "special",
+            "python_template": "os.path.splitext({0})[1]",
+            "import_required": "os"
+        }
     }
 }
-

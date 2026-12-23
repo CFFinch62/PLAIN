@@ -3,7 +3,7 @@
 **Project:** Bidirectional code converter between Python and PLAIN  
 **Status:** Phase 4 Complete, Phase 5 & 6 Complete — First Release Ready
 **Created:** 2026-02-15  
-**Last Updated:** 2026-02-15
+**Last Updated:** 2026-12-23 (interpreter parity fixes — see Session Log)
 
 ---
 
@@ -147,10 +147,10 @@ plain_converter/
 | `x = 5` (first) | `var x = 5` | Medium | Track declarations |
 | `x = 10` (reassign) | `x = 10` | Easy | No `var` keyword |
 | `if/else` | `if/else` | Easy | Direct mapping |
-| `if/elif/else` (3+ branches) | `choose/choice/default` | Medium | Convert elif chain |
+| `if/elif/else` | `if` nested in `else` | Medium | PLAIN has no `else if`; `--prefer-choose` gives `choose true` for 3+ branches |
 | `for i in range(n)` | `loop i from 0 to n-1` | Medium | Adjust bounds |
 | `for i in range(a, b)` | `loop i from a to b-1` | Medium | Adjust bounds |
-| `for i in range(a, b, step)` | `loop i from a to b-1 step step` | Medium | Adjust bounds |
+| `for i in range(a, b, step)` | `loop i from a to b-1 step step` | Medium | Adjust bounds (`b+1` when step is negative) |
 | `for item in list` | `loop item in list` | Easy | Direct mapping |
 | `while condition` | `loop condition` | Easy | Direct mapping |
 | `while True` | `loop` | Easy | Infinite loop |
@@ -193,7 +193,7 @@ plain_converter/
 | `if/else` | `if/else` | Easy | Direct mapping |
 | `choose/choice/default` | `if/elif/else` | Medium | Convert to elif chain |
 | `loop i from 0 to 10` | `for i in range(0, 11):` | Medium | Inclusive → exclusive |
-| `loop i from a to b step s` | `for i in range(a, b+1, s):` | Medium | Adjust bounds |
+| `loop i from a to b step s` | `for i in range(a, b+1, s):` | Medium | Adjust bounds (`b-1` when step is negative) |
 | `loop item in list` | `for item in list:` | Easy | Direct mapping |
 | `loop condition` | `while condition:` | Easy | Direct mapping |
 | `loop` (infinite) | `while True:` | Easy | Infinite loop |
@@ -204,7 +204,7 @@ plain_converter/
 | `rem: comment` | `# comment` | Easy | Single-line comments |
 | `note: comment` | `"""comment"""` | Medium | Multi-line comments |
 | `v"Hello {name}"` | `f"Hello {name}"` | Easy | String interpolation |
-| `str1 & str2` | `str1 + str2` | Easy | Concatenation operator |
+| `str1 & str2` | `str1 + str2` | Easy | Non-text operands are wrapped in `str()` |
 | `record X:` | `@dataclass class X:` | Hard | Convert to dataclass |
 | `true/false/null` | `True/False/None` | Easy | Capitalize keywords |
 | `display(x)` | `print(x)` | Easy | Stdlib mapping |
@@ -773,10 +773,8 @@ var intX = 5
 **Problem:** When to convert elif to choose?
 
 **Solution:**
-- If 2 branches: keep as if/else
-- If 3+ branches: convert to choose/choice
-- Provide `--prefer-choose` flag
-- Detect value-based branching (better for choose)
+- Default: nest each `elif` as an `if` inside the `else` block. `else if` on one line is **not valid PLAIN** (the parser requires a newline after `else`).
+- With `--prefer-choose` and 3+ branches: convert to `choose true` / `choice <condition>`
 
 ### Challenge 4: Range Bounds
 
@@ -786,7 +784,7 @@ var intX = 5
 - `range(0, 10)` → `loop i from 0 to 9`
 - `range(1, 11)` → `loop i from 1 to 10`
 - `loop i from 0 to 10` → `range(0, 11)`
-- Warn if step is negative
+- Negative step: the end moves the other way (`loop i from 10 to 1 step -1` ↔ `range(10, 0, -1)`)
 
 ### Challenge 5: Method vs Function Calls
 
@@ -1002,7 +1000,7 @@ plain-convert py2plain src/ -o plain_src/ -r -q --stats
 - **Phase 5:** 100% (5/5 tasks) ✅
 - **Phase 6:** 100% (5/5 tasks) ✅
 
-**Total:** 100% (38/38 tasks) — 238 tests passing — First release ready
+**Total:** 100% (38/38 tasks) — 283 tests passing (238 at first release, 45 parity tests added 2026-12-23)
 
 ---
 
@@ -1328,6 +1326,24 @@ task Main()
 - ✅ Updated quick_reference.md with converter CLI reference
 - ✅ Updated plain_ide/README.md with converter feature mention
 - ✅ Updated file line counts throughout implementation plan
+
+**2026-12-23 - Interpreter parity fixes**
+
+The converter had drifted from the Go interpreter. Before these fixes, 26 of the 88 valid `.plain` files in the repo failed PLAIN → Python with parse errors, and Python → PLAIN emitted PLAIN that `./plain` rejected (every `elif` became `else if`).
+
+- ✅ **plain_parser.py brought in line with `internal/lexer` and `internal/parser`:**
+  - Lexer rewritten: `**`, `//`, `&=`; trailing `rem:` comments (hoisted above their line); multi-line lists/tables/calls (no NEWLINE/INDENT/DEDENT inside brackets); escape sequences decoded as in Go; multi-line strings; exponent floats
+  - Keywords are now case-sensitive, and `use`/`assemblies`/`modules`/`tasks` are keywords only when followed by `:` — both as in Go
+  - Parser: Go's precedence table (`&` below `+`, `**` right-associative, `not` at prefix strength), record literals (`RecordLiteral` node), bare `loop`, single-line `if … then … else …`, `handle "pattern"` / `handle err as type`, `based on` / `with` inside a record body, comments between a block and its `else`/`handle`/`ensure`
+- ✅ **plain_to_python.py:** parentheses re-inserted from precedence (the AST does not keep them); `&` wraps non-text operands in `str()`; `fxd` references renamed with their definition; `global` lines for tasks that assign module-level variables; pattern handlers → one `except` with `if … in str(err)` and a re-raise; Python-keyword names get a trailing `_`; table dot access → `["key"]`; countdown ranges; v-string expressions converted as real expressions; unmapped built-ins warn
+- ✅ **python_to_plain.py:** `elif` nests inside `else`; `len` → `len` (there is no `length()` built-in); string and f-string escaping; parentheses re-inserted for PLAIN precedence; chained comparisons; `isinstance` → `is_*`; slices → `substring()`; negative indexes; `except … as e` → `handle e`; bare `main()` guard dropped (PLAIN runs `Main` itself); PLAIN-keyword names get a trailing `_`; block-scope-aware `var` placement (`var x = null` hoisted to the innermost block enclosing every use); unknown built-ins/methods copied as-is with a warning
+- ✅ **Stdlib mappings:** added `len`, `mod`, `log`/`log2`/`log10`/`exp`, `asin`/`acos`/`atan`/`atan2`, `random_choice`, `sleep`, `time`, `file_size`, `dir_exists`, `create_dir`, `delete_dir`, `list_dir`, `join_path`, `absolute_path`, `get_extension`; fixed `clear`, `read_lines`, `write_lines`
+- ✅ Added `tests/test_interpreter_parity.py` (45 tests); 3 older tests that asserted the invalid output were corrected. 283 tests passing.
+- Verified against the real interpreter: all 88 files convert to Python that compiles; all 88 round-trip (PLAIN → Python → PLAIN) to PLAIN that `./plain -parse` accepts; 59 of the 68 that run without input print identical output after the round trip.
+
+**Keeping it in step:** `plain_parser.py` is a hand-maintained copy of the Go lexer/parser. When the language grammar or built-in list changes, update it and both `stdlib_mapping/*.json` files, then re-run the converter over `examples/` and check the output with `./plain -parse`.
+
+**Known gaps:** PLAIN built-ins with no Python mapping (timers/events, serial, network, text graphics, `write`/`open`/`close`, `script_dir`, `set_float_precision`); Python comprehensions, lambdas, ternaries, list slices, string repetition; display formatting differences (`true`/`True`, list and float printing).
 
 ### Next Steps
 

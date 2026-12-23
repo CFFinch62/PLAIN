@@ -1,7 +1,6 @@
 {
     "_description": "Mapping of Python standard library functions/methods to PLAIN equivalents",
     "_format": "Each entry maps a Python function/method to its PLAIN equivalent with metadata",
-
     "builtin_functions": {
         "print": {
             "plain_name": "display",
@@ -14,7 +13,7 @@
             "notes": "Direct mapping"
         },
         "len": {
-            "plain_name": "length",
+            "plain_name": "len",
             "call_style": "function",
             "notes": "Python len() -> PLAIN length()"
         },
@@ -94,7 +93,6 @@
             "notes": "Maps to is_int, is_float, is_string, etc. based on type argument"
         }
     },
-
     "str_methods": {
         "upper": {
             "plain_name": "upper",
@@ -145,7 +143,6 @@
             "notes": "s.endswith(s) -> ends_with(s, s)"
         }
     },
-
     "list_methods": {
         "append": {
             "plain_name": "append",
@@ -184,7 +181,6 @@
             "notes": "lst.reverse() -> reverse(lst)"
         }
     },
-
     "dict_methods": {
         "keys": {
             "plain_name": "keys",
@@ -199,7 +195,6 @@
             "notes": "tbl.values() -> values(tbl)"
         }
     },
-
     "math_module": {
         "_import": "math",
         "math.floor": {
@@ -231,9 +226,40 @@
             "plain_name": "tan",
             "call_style": "function",
             "notes": "math.tan(x) -> tan(x)"
+        },
+        "math.log": {
+            "plain_name": "log",
+            "call_style": "function"
+        },
+        "math.log2": {
+            "plain_name": "log2",
+            "call_style": "function"
+        },
+        "math.log10": {
+            "plain_name": "log10",
+            "call_style": "function"
+        },
+        "math.exp": {
+            "plain_name": "exp",
+            "call_style": "function"
+        },
+        "math.asin": {
+            "plain_name": "asin",
+            "call_style": "function"
+        },
+        "math.acos": {
+            "plain_name": "acos",
+            "call_style": "function"
+        },
+        "math.atan": {
+            "plain_name": "atan",
+            "call_style": "function"
+        },
+        "math.atan2": {
+            "plain_name": "atan2",
+            "call_style": "function"
         }
     },
-
     "random_module": {
         "_import": "random",
         "random.random": {
@@ -245,9 +271,12 @@
             "plain_name": "random_int",
             "call_style": "function",
             "notes": "random.randint(a, b) -> random_int(a, b)"
+        },
+        "random.choice": {
+            "plain_name": "random_choice",
+            "call_style": "function"
         }
     },
-
     "os_module": {
         "_import": "os",
         "os.path.exists": {
@@ -264,9 +293,40 @@
             "plain_name": "rename_file",
             "call_style": "function",
             "notes": "os.rename(old, new) -> rename_file(old, new)"
+        },
+        "os.path.getsize": {
+            "plain_name": "file_size",
+            "call_style": "function"
+        },
+        "os.path.isdir": {
+            "plain_name": "dir_exists",
+            "call_style": "function"
+        },
+        "os.path.join": {
+            "plain_name": "join_path",
+            "call_style": "function"
+        },
+        "os.path.abspath": {
+            "plain_name": "absolute_path",
+            "call_style": "function"
+        },
+        "os.mkdir": {
+            "plain_name": "create_dir",
+            "call_style": "function"
+        },
+        "os.rmdir": {
+            "plain_name": "delete_dir",
+            "call_style": "function"
+        },
+        "os.listdir": {
+            "plain_name": "list_dir",
+            "call_style": "function"
+        },
+        "shutil.copy": {
+            "plain_name": "copy_file",
+            "call_style": "function"
         }
     },
-
     "operators": {
         "_description": "Python operators that map to PLAIN functions",
         "in": {
@@ -276,4 +336,3 @@
         }
     }
 }
-
