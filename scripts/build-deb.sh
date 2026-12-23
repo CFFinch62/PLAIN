@@ -135,7 +135,8 @@ chmod 755 "${PACKAGE_DIR}/DEBIAN/prerm"
 # Build the package
 echo "Building .deb package..."
 cd releases
-dpkg-deb --build "${PACKAGE_NAME}"
+# --root-owner-group: installed files belong to root, not to whoever built the package
+dpkg-deb --build --root-owner-group "${PACKAGE_NAME}"
 
 if [ -f "${PACKAGE_NAME}.deb" ]; then
     echo "✓ Package created: releases/${PACKAGE_NAME}.deb"
