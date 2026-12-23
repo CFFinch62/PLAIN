@@ -1,10 +1,10 @@
 #!/bin/bash
 # Build macOS DMG installer for PLAIN
-# Usage: ./scripts/build-dmg.sh 1.0.0 [amd64|arm64]
+# Usage: ./scripts/build-dmg.sh 1.0.1 [amd64|arm64]
 
 set -e
 
-VERSION="${1:-1.0.0}"
+VERSION="${1:-1.0.1}"
 ARCH="${2:-amd64}"
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 

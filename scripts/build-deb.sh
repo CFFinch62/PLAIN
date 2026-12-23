@@ -1,10 +1,10 @@
 #!/bin/bash
 # Build Debian (.deb) package for PLAIN
-# Usage: ./scripts/build-deb.sh 1.0.0
+# Usage: ./scripts/build-deb.sh 1.0.1
 
 set -e
 
-VERSION="${1:-1.0.0}"
+VERSION="${1:-1.0.1}"
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 echo "========================================="

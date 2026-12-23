@@ -2,7 +2,7 @@
 ; Requires Inno Setup 6.0 or later: https://jrsoftware.org/isinfo.php
 
 #define MyAppName "PLAIN"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "1.0.1"
 #define MyAppPublisher "Fragillidae Software"
 #define MyAppURL "https://github.com/CFFinch62/plain-language"
 #define MyAppExeName "plain-ide.exe"

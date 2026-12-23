@@ -1,7 +1,7 @@
 @echo off
 setlocal
 set VERSION=%1
-if "%VERSION%"=="" set VERSION=1.0.0
+if "%VERSION%"=="" set VERSION=1.0.1
 
 echo =========================================
 echo Building PLAIN v%VERSION% for Windows

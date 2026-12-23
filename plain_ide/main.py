@@ -18,6 +18,7 @@ from PyQt6.QtWidgets import QApplication
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QFont, QIcon
 
+from plain_ide import __version__
 from plain_ide.app.main_window import PlainIDEMainWindow
 from plain_ide.app.settings import SettingsManager
 
@@ -27,7 +28,7 @@ def main():
     # Enable high DPI scaling
     app = QApplication(sys.argv)
     app.setApplicationName("PLAIN IDE")
-    app.setApplicationVersion("1.0.0")
+    app.setApplicationVersion(__version__)
     app.setOrganizationName("PLAIN Language")
     
     # Load settings

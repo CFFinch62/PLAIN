@@ -15,6 +15,7 @@ from PyQt6.QtGui import QAction, QKeySequence, QIcon
 import sys
 import os
 
+from plain_ide import __version__
 from plain_ide.app.settings import SettingsManager
 from plain_ide.app.themes import ThemeManager
 from plain_ide.app.editor import CodeEditor
@@ -1218,7 +1219,7 @@ class PlainIDEMainWindow(QMainWindow):
         QMessageBox.about(
             self, "About PLAIN IDE",
             "<h2>PLAIN IDE</h2>"
-            "<p>Version 1.0.0</p>"
+            f"<p>Version {__version__}</p>"
             "<p>A modern IDE for the PLAIN programming language.</p>"
             "<p>PLAIN - Programming Language - Able, Intuitive, and Natural</p>"
             "<p>(c) 2026 Chuck Finch - Fragillidae Software"
