@@ -49,6 +49,10 @@ stdlib_dir = project_root / 'plain_converter' / 'stdlib_mapping'
 if stdlib_dir.exists():
     for json_file in stdlib_dir.glob('*.json'):
         theme_datas.append((str(json_file), 'plain_converter/stdlib_mapping'))
+    # plain_runtime.py is read as text by the converter (its helpers are
+    # copied into converted programs), so it must ship as a data file too.
+    theme_datas.append((str(stdlib_dir / 'plain_runtime.py'),
+                        'plain_converter/stdlib_mapping'))
 
 # Collect docs
 docs_dir = project_root / 'docs'

@@ -1240,6 +1240,7 @@ The two languages disagree in a few places. The converter adjusts the code so th
 - **Error handlers.** `handle "text"` clauses become one `except` block that checks which text the message contains. If no clause matches, the error is raised again, as in PLAIN.
 - **Table fields.** `person.age` on a table becomes `person["age"]`.
 - **Comments.** A `rem:` at the end of a code line is moved to the line above it. Comments inside a multi-line list or table are dropped.
+- **Built-ins Python does not have.** Text graphics (`text_at`, `draw_box`, `text_color`…), keyboard and mouse input (`set_raw_mode`, `get_key`, `get_event`), timers and events, file handles (`open`, `read_line`, `write`…), network and serial I/O, `type_of`, `date` and `set_float_precision` have no one-line Python equivalent. The converter writes a small Python function for each one your program uses, named with a `plain_` prefix (`draw_box(…)` becomes `plain_draw_box(…)`), and places those functions at the top of the converted file between two marker comments. Only the ones you use are included, so the file still runs on its own. Converting that file back to PLAIN removes the block and restores the original names.
 
 ### CLI Options
 
@@ -1275,8 +1276,9 @@ Read the warnings the converter prints: each one names something it could not tr
 
 **PLAIN → Python**
 
-- **Built-ins with no Python equivalent** — Timers and events, serial and network I/O, text graphics (`text_at`, `draw_box`, `text_color`…), `write(stdout, …)`, `script_dir()` and `set_float_precision()` are copied as-is with a warning. The converted program will not run until you supply them.
-- **Printed output looks different** — Python prints `True`, `['red', 'green']` and `85.0` where PLAIN prints `true`, `[red, green]` and `85`.
+- **Serial functions need pyserial** — A converted program that uses `serial_open()` and the other `serial_…` functions needs the pyserial package (`pip install pyserial`). Every other built-in uses only what comes with Python.
+- **Keyboard and mouse input** — `get_key()` and `get_event()` need a real terminal, as they do in PLAIN.
+- **Printed output looks different** — Python prints `True`, `['red', 'green']` and `85.0` where PLAIN prints `true`, `[red, green]` and `85`. A program that calls `set_float_precision()` is the exception: its `display()` calls are converted so the output matches PLAIN.
 - **Records that use `with`** — Converted as inheritance; check the field order.
 
 The converter handles the most common constructs. Complex or advanced features may require manual adjustment after conversion.

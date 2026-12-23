@@ -21,7 +21,9 @@ from plain_converter.utils.warnings import (
     WarningCategory,
 )
 from plain_converter.utils.formatting import INDENT, format_output, find_long_lines
-from plain_converter.stdlib_mapping import load_python_to_plain
+from plain_converter.stdlib_mapping import (
+    RUNTIME_BEGIN, RUNTIME_END, load_python_to_plain, runtime_helper_names,
+)
 from plain_converter.converter.plain_parser import KEYWORDS as PLAIN_KEYWORDS
 
 
@@ -84,12 +86,18 @@ class PythonToPlainConverter:
             "math", "random", "os", "sys", "json", "typing", "dataclasses",
             "collections", "itertools", "functools", "re", "datetime", "time",
             "pathlib", "io", "copy", "string", "abc", "enum", "shutil",
+            # used by the PLAIN built-in helpers the converter copies in
+            "threading", "socket", "inspect", "decimal", "select", "termios",
+            "tty", "msvcrt", "serial",
         }
         # (id of a statement list, index in it) -> names to declare first
         self._hoists: dict[tuple[int, int], list[str]] = {}
         # Functions/classes defined or imported in the file being converted
         self._defined_names: set[str] = set()
         self._warned_calls: set[str] = set()
+        # Module-level functions, which may be passed around as values
+        self._function_names: set[str] = set()
+        self._runtime_names: set[str] = runtime_helper_names()
 
     def convert(self, source: str) -> ConversionResult:
         """Convert Python source code to PLAIN.
@@ -113,6 +121,12 @@ class PythonToPlainConverter:
             return self.result
 
         lines = []
+
+        # Helpers that plain2py copied in are PLAIN built-ins: leave them out.
+        tree.body = self._without_runtime_block(tree.body)
+        self._function_names = {
+            node.name for node in tree.body if isinstance(node, ast.FunctionDef)
+        }
 
         self._hoists = {}
         self._warned_calls = set()
@@ -159,6 +173,22 @@ class PythonToPlainConverter:
             )
 
         return self.result
+
+    def _without_runtime_block(self, body: list[ast.stmt]) -> list[ast.stmt]:
+        """Drop the statements between the converter's helper markers."""
+        begin = end = None
+        for number, text in enumerate(self._source_lines, start=1):
+            if text.strip() == RUNTIME_BEGIN and begin is None:
+                begin = number
+            elif text.strip() == RUNTIME_END and begin is not None:
+                end = number
+                break
+        if begin is None or end is None:
+            return body
+        # Blank the block's lines too, so its comments are not carried over
+        for number in range(begin, end + 1):
+            self._source_lines[number - 1] = ""
+        return [node for node in body if not begin < node.lineno < end]
 
     # ── Scope helpers ───────────────────────────────────────────
 
@@ -1186,7 +1216,12 @@ class PythonToPlainConverter:
         """Convert a name reference."""
         # Map Python built-in constants
         mapping = {"True": "true", "False": "false", "None": "null"}
-        return mapping.get(node.id) or safe_plain_name(node.id)
+        if node.id in mapping:
+            return mapping[node.id]
+        if node.id in self._function_names and not self._is_declared(node.id):
+            # A function passed as a value, e.g. create_timer(500, on_tick)
+            return python_func_to_plain_task(node.id)
+        return safe_plain_name(node.id)
 
     def _convert_binop(self, op: ast.operator) -> str:
         """Convert a binary operator to its string representation."""
@@ -1344,6 +1379,12 @@ class PythonToPlainConverter:
             if checked:
                 return checked
 
+        # Helpers from plain_runtime.py are PLAIN built-ins under a prefix
+        if func_name in self._runtime_names and not kwargs:
+            builtin = {"plain_display": "display", "plain_str": "to_string"}.get(
+                func_name, func_name[len("plain_"):])
+            return f"{builtin}({', '.join(args)})"
+
         # Check stdlib mapping
         mapped = self._map_builtin_call(func_name, args)
         if mapped:
@@ -1398,9 +1439,59 @@ class PythonToPlainConverter:
 
         return f"{plain_name}({', '.join(args)})"
 
+    @staticmethod
+    def _open_call(node: ast.expr) -> tuple[ast.expr, str] | None:
+        """(path, mode) if node is a plain open(path[, "mode"]) call."""
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                and node.func.id == "open" and not node.keywords
+                and 1 <= len(node.args) <= 2):
+            return None
+        mode = "r"
+        if len(node.args) == 2:
+            if not (isinstance(node.args[1], ast.Constant)
+                    and isinstance(node.args[1].value, str)):
+                return None
+            mode = node.args[1].value
+        return node.args[0], mode
+
+    def _convert_whole_file_call(self, node: ast.Call) -> str | None:
+        """One-line file idioms: open(p).read() -> read_file(p), and so on."""
+        func = node.func
+        if node.keywords:
+            return None
+        # os.path.dirname(os.path.abspath(__file__)) -> script_dir()
+        if (ast.unparse(func) == "os.path.dirname" and len(node.args) == 1
+                and ast.unparse(node.args[0]) == "os.path.abspath(__file__)"):
+            return "script_dir()"
+        if func.attr == "splitlines" and not node.args:
+            inner = func.value
+            if (isinstance(inner, ast.Call) and isinstance(inner.func, ast.Attribute)
+                    and inner.func.attr == "read" and not inner.args):
+                opened = self._open_call(inner.func.value)
+                if opened and opened[1] == "r":
+                    return f"read_lines({self._convert_expr(opened[0])})"
+            return None
+        opened = self._open_call(func.value)
+        if not opened:
+            return None
+        path = self._convert_expr(opened[0])
+        if func.attr == "read" and not node.args:
+            reader = {"r": "read_file", "rb": "read_binary"}.get(opened[1])
+            return f"{reader}({path})" if reader else None
+        if func.attr == "write" and len(node.args) == 1:
+            writer = {"w": "write_file", "a": "append_file",
+                      "wb": "write_binary", "ab": "append_binary"}.get(opened[1])
+            if writer:
+                return f"{writer}({path}, {self._convert_expr(node.args[0])})"
+        return None
+
     def _convert_method_call(self, node: ast.Call, args: list[str],
                              kwargs: list[str]) -> str:
         """Convert obj.method(args) to PLAIN function call."""
+        whole_file = self._convert_whole_file_call(node)
+        if whole_file:
+            return whole_file
+
         obj = self._convert_expr(node.func.value)
         method = node.func.attr
 
@@ -1484,6 +1575,12 @@ class PythonToPlainConverter:
 
     def _convert_subscript(self, node: ast.Subscript) -> str:
         """Convert subscript/indexing."""
+        # os.path.splitext(p)[1] -> get_extension(p)
+        if (isinstance(node.value, ast.Call) and len(node.value.args) == 1
+                and not node.value.keywords
+                and ast.unparse(node.value.func) == "os.path.splitext"
+                and isinstance(node.slice, ast.Constant) and node.slice.value == 1):
+            return f"get_extension({self._convert_expr(node.value.args[0])})"
         value = self._operand(node.value, _ATOM_PREC)
         if isinstance(node.slice, ast.Slice):
             return self._convert_slice(node, value)

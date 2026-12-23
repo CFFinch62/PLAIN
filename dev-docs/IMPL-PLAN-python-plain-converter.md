@@ -3,7 +3,7 @@
 **Project:** Bidirectional code converter between Python and PLAIN  
 **Status:** Phase 4 Complete, Phase 5 & 6 Complete — First Release Ready
 **Created:** 2026-02-15  
-**Last Updated:** 2026-12-23 (interpreter parity fixes — see Session Log)
+**Last Updated:** 2026-12-23 (interpreter parity fixes; every built-in mapped — see Session Log)
 
 ---
 
@@ -118,6 +118,7 @@ plain_converter/
 ├── stdlib_mapping/
 │   ├── __init__.py            # Mapping loader with lookup functions
 │   ├── plain_to_python.json  # PLAIN stdlib → Python mapping (389 lines)
+│   ├── plain_runtime.py      # Python versions of built-ins with no one-line equivalent
 │   └── python_to_plain.json  # Python stdlib → PLAIN mapping (273 lines)
 └── tests/
     ├── __init__.py
@@ -1343,7 +1344,23 @@ The converter had drifted from the Go interpreter. Before these fixes, 26 of the
 
 **Keeping it in step:** `plain_parser.py` is a hand-maintained copy of the Go lexer/parser. When the language grammar or built-in list changes, update it and both `stdlib_mapping/*.json` files, then re-run the converter over `examples/` and check the output with `./plain -parse`.
 
-**Known gaps:** PLAIN built-ins with no Python mapping (timers/events, serial, network, text graphics, `write`/`open`/`close`, `script_dir`, `set_float_precision`); Python comprehensions, lambdas, ternaries, list slices, string repetition; display formatting differences (`true`/`True`, list and float printing).
+**Known gaps:** Python comprehensions, lambdas, ternaries, list slices, string repetition; display formatting differences (`true`/`True`, list and float printing) in programs that do not call `set_float_precision`.
+
+#### 2026-12-23 — Every PLAIN built-in mapped
+
+All built-ins registered in `internal/runtime/builtins*.go` now have a Python mapping (`test_runtime_builtins.py::test_every_interpreter_builtin_is_mapped` fails if one is added without a mapping).
+
+- ✅ **`stdlib_mapping/plain_runtime.py` (new):** Python implementations of the built-ins with no one-line equivalent — text graphics and cursor/screen control, raw mode with `get_key`/`get_event` (key names and mouse events decoded as the interpreter does), timers and the event loop (threads), file handles, network (`socket`), serial (pyserial, imported only when used), `type_of`, `date`, `split_path`, `set_float_precision` with `plain_str`/`plain_display`. Every name starts with `plain_`, `_plain_` or `Plain`; the file may only hold top-level imports, assignments, functions and classes.
+- ✅ **`stdlib_mapping/__init__.py`:** `build_runtime(names)` cuts the requested helpers and whatever they depend on out of `plain_runtime.py` and returns them between `RUNTIME_BEGIN`/`RUNTIME_END` marker comments, with the modules to import.
+- ✅ **`plain_to_python.json`:** new call style `"runtime"` (category `runtime_helpers`); `clear` moved to it (ANSI sequence, as the interpreter writes; `os.system('clear')` failed without `TERM`); one-liners for `read_binary`, `write_binary`, `append_binary`, `script_dir`.
+- ✅ **plain_to_python.py:** emits `plain_<name>(…)` and inlines the helper block after the imports; a task name used as a value (`create_timer(500, OnTick)`) becomes the function name; a program that calls `set_float_precision` gets `plain_display`/`plain_str` for `display`, `to_string`, `&` and v-strings.
+- ✅ **python_to_plain.py:** drops the helper block, maps `plain_<name>(…)` back to `<name>(…)`, turns a function passed as a value back into the task name, and recognises `open(p).read()`, `open(p).read().splitlines()`, `open(p, 'w'|'a'|'wb'|'ab').write(x)` and `os.path.dirname(os.path.abspath(__file__))`.
+- ✅ **`plain_ide.spec`:** `plain_runtime.py` is bundled as a data file (it is read as text).
+- ✅ **Tests:** `tests/test_runtime_builtins.py` (27 tests). Helper output was compared with the interpreter for graphics, timers, file handles, network loopback and (through a pseudo-terminal) keys and mouse events.
+
+**Interpreter bugs found while comparing (not copied into the helpers):** `read_line()` on a file handle and `net_read_line()` each create a new `bufio.Reader` per call, so data buffered by one call is lost to the next `read()`/`net_read()`/`read_line()`; `net_close()` on a listener from `net_listen()` panics (`*net.TCPListener is not net.Conn`).
+
+**Adding a built-in:** if Python has a one-line equivalent, add a JSON entry; otherwise add a `plain_<name>` function to `plain_runtime.py` and a `"call_style": "runtime"` entry.
 
 ### Next Steps
 

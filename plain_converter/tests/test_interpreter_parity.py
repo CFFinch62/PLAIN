@@ -165,11 +165,11 @@ class TestPlainSemantics(unittest.TestCase):
         self.assertIn('p["age"]', code)
 
     def test_clear_has_no_stray_call(self):
-        self.assertIn("os.system('clear')\n", to_python('clear()') + "\n")
+        self.assertTrue(to_python('clear()').rstrip().endswith("plain_clear()"))
 
     def test_unmapped_builtin_warns(self):
-        result = PlainToPythonConverter().convert('draw_box(1, 1, 5, 5)')
-        self.assertTrue(any('draw_box' in str(w) for w in result.warnings))
+        result = PlainToPythonConverter().convert('no_such_builtin(1, 2)')
+        self.assertTrue(any('no_such_builtin' in str(w) for w in result.warnings))
 
 
 class TestPythonToValidPlain(unittest.TestCase):

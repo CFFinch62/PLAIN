@@ -56,7 +56,7 @@ from plain_converter.utils.naming import (
 )
 from plain_converter.utils.warnings import ConversionResult, WarningCategory
 from plain_converter.utils.formatting import INDENT, format_output, find_long_lines
-from plain_converter.stdlib_mapping import load_plain_to_python
+from plain_converter.stdlib_mapping import build_runtime, load_plain_to_python
 
 
 class PlainToPythonConverter:
@@ -89,6 +89,9 @@ class PlainToPythonConverter:
         self._globals: set[str] = set()        # variables declared outside any task
         self._known_tasks: set[str] = set()    # tasks defined or imported here
         self._warned_calls: set[str] = set()
+        self._runtime_used: set[str] = set()   # plain_runtime helpers to copy in
+        self._plain_format = False             # program uses set_float_precision
+        self._value_names: set[str] = set()    # variable and parameter names
         self._fstring_depth = 0
         self._err_counter = 0
 
@@ -118,6 +121,9 @@ class PlainToPythonConverter:
         self._table_names = set()
         self._known_tasks = set()
         self._warned_calls = set()
+        self._runtime_used = set()
+        self._plain_format = False
+        self._value_names = set()
         self._fstring_depth = 0
         self._err_counter = 0
 
@@ -146,6 +152,9 @@ class PlainToPythonConverter:
         if self._typing_imports:
             typing_names = ", ".join(sorted(self._typing_imports))
             output_parts.append(f"from typing import {typing_names}")
+        runtime_modules, runtime_source = build_runtime(self._runtime_used)
+        self._imports |= runtime_modules
+        has_imports = has_imports or bool(self._imports)
         if self._imports:
             for imp in sorted(self._imports):
                 output_parts.append(f"import {imp}")
@@ -153,6 +162,14 @@ class PlainToPythonConverter:
             for imp_line in self._user_imports:
                 output_parts.append(imp_line)
         if has_imports:
+            output_parts.append("")
+
+        # Python versions of the PLAIN built-ins this program uses
+        if runtime_source:
+            if has_imports:
+                output_parts.append("")
+            output_parts.append(runtime_source)
+            output_parts.append("")
             output_parts.append("")
 
         # Main code
@@ -188,6 +205,13 @@ class PlainToPythonConverter:
             if (isinstance(node.value, TableLiteral) or declared in ("table", "tbl")
                     or strip_type_prefix(node.name)[1] == "table"):
                 self._table_names.add(node.name)
+            self._value_names.add(node.name)
+        if isinstance(node, CallExpression):
+            if (isinstance(node.function, Identifier)
+                    and node.function.value == "set_float_precision"):
+                self._plain_format = True
+        if isinstance(node, TaskStatement):
+            self._value_names.update(name for name, _ in node.parameters)
         if isinstance(node, FxdStatement):
             self._constants[node.name] = safe_name(node.name.upper())
         elif isinstance(node, TaskStatement):
@@ -748,6 +772,9 @@ class PlainToPythonConverter:
             return "False"
         if name == "null":
             return "None"
+        if name in self._known_tasks and name not in self._value_names:
+            # A task passed as a value, e.g. create_timer(500, OnTick)
+            return self._task_name(name)
         return self._name(name)
 
     @staticmethod
@@ -815,6 +842,8 @@ class PlainToPythonConverter:
                 i = end + 1  # not an expression: leave it as literal text
                 continue
             add_text(value[text_start:i])
+            if self._plain_format:
+                converted = f"{self._runtime('plain_str')}({converted})"
             parts.append("{" + converted + "}")
             i = text_start = end + 1
         add_text(value[text_start:])
@@ -889,7 +918,13 @@ class PlainToPythonConverter:
         Python's + does not, so wrap non-text operands in str()."""
         if self._is_text(expr):
             return self._wrap(expr, min_prec, strict)
-        return f"str({self._convert_expr(expr)})"
+        to_text = self._runtime("plain_str") if self._plain_format else "str"
+        return f"{to_text}({self._convert_expr(expr)})"
+
+    def _runtime(self, helper: str) -> str:
+        """Note that a plain_runtime helper is used; returns its name."""
+        self._runtime_used.add(helper)
+        return helper
 
     def _convert_prefix(self, expr: PrefixExpression) -> str:
         """Convert prefix expression to Python."""
@@ -955,8 +990,17 @@ class PlainToPythonConverter:
 
             converted_args = [self._convert_expr(a) for a in expr.arguments]
 
+            if call_style == "runtime":
+                # Copied into the output from stdlib_mapping/plain_runtime.py
+                return f"{self._runtime(mapping['python_name'])}({', '.join(converted_args)})"
+
             if call_style == "function":
                 py_name = mapping["python_name"]
+                if self._plain_format and func_name in ("display", "to_string"):
+                    # Fixed float precision is in force somewhere in this
+                    # program, so text must be produced PLAIN's way.
+                    py_name = self._runtime(
+                        "plain_display" if func_name == "display" else "plain_str")
                 args_str = ", ".join(converted_args)
                 return f"{py_name}({args_str})"
 

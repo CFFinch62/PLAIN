@@ -15,10 +15,9 @@
             "notes": "Direct mapping"
         },
         "clear": {
-            "python_name": "os.system('clear')",
-            "call_style": "special",
-            "import_required": "os",
-            "notes": "Platform-dependent"
+            "python_name": "plain_clear",
+            "call_style": "runtime",
+            "notes": "Writes the same ANSI clear-screen sequence as PLAIN"
         }
     },
     "type_conversion": {
@@ -494,6 +493,292 @@
             "call_style": "special",
             "python_template": "os.path.splitext({0})[1]",
             "import_required": "os"
+        },
+        "read_binary": {
+            "python_name": null,
+            "call_style": "special",
+            "python_template": "open({0}, 'rb').read()",
+            "import_required": null
+        },
+        "write_binary": {
+            "python_name": null,
+            "call_style": "special",
+            "python_template": "open({0}, 'wb').write({1})",
+            "import_required": null
+        },
+        "append_binary": {
+            "python_name": null,
+            "call_style": "special",
+            "python_template": "open({0}, 'ab').write({1})",
+            "import_required": null
+        },
+        "script_dir": {
+            "python_name": "os.path.dirname(os.path.abspath(__file__))",
+            "call_style": "special",
+            "import_required": "os"
+        }
+    },
+    "runtime_helpers": {
+        "_description": "Built-ins implemented by helper functions in plain_runtime.py. The converter copies the helpers a program uses into its output.",
+        "set_float_precision": {
+            "python_name": "plain_set_float_precision",
+            "call_style": "runtime"
+        },
+        "type_of": {
+            "python_name": "plain_type_of",
+            "call_style": "runtime"
+        },
+        "date": {
+            "python_name": "plain_date",
+            "call_style": "runtime"
+        },
+        "split_path": {
+            "python_name": "plain_split_path",
+            "call_style": "runtime"
+        },
+        "open": {
+            "python_name": "plain_open",
+            "call_style": "runtime"
+        },
+        "close": {
+            "python_name": "plain_close",
+            "call_style": "runtime"
+        },
+        "read": {
+            "python_name": "plain_read",
+            "call_style": "runtime"
+        },
+        "read_line": {
+            "python_name": "plain_read_line",
+            "call_style": "runtime"
+        },
+        "read_bytes": {
+            "python_name": "plain_read_bytes",
+            "call_style": "runtime"
+        },
+        "write": {
+            "python_name": "plain_write",
+            "call_style": "runtime"
+        },
+        "write_line": {
+            "python_name": "plain_write_line",
+            "call_style": "runtime"
+        },
+        "text_at": {
+            "python_name": "plain_text_at",
+            "call_style": "runtime"
+        },
+        "text_color": {
+            "python_name": "plain_text_color",
+            "call_style": "runtime"
+        },
+        "draw_line": {
+            "python_name": "plain_draw_line",
+            "call_style": "runtime"
+        },
+        "draw_box": {
+            "python_name": "plain_draw_box",
+            "call_style": "runtime"
+        },
+        "screen_size": {
+            "python_name": "plain_screen_size",
+            "call_style": "runtime"
+        },
+        "screen_alt": {
+            "python_name": "plain_screen_alt",
+            "call_style": "runtime"
+        },
+        "screen_main": {
+            "python_name": "plain_screen_main",
+            "call_style": "runtime"
+        },
+        "cursor_show": {
+            "python_name": "plain_cursor_show",
+            "call_style": "runtime"
+        },
+        "cursor_hide": {
+            "python_name": "plain_cursor_hide",
+            "call_style": "runtime"
+        },
+        "cursor_pos": {
+            "python_name": "plain_cursor_pos",
+            "call_style": "runtime"
+        },
+        "mouse_enable": {
+            "python_name": "plain_mouse_enable",
+            "call_style": "runtime"
+        },
+        "mouse_disable": {
+            "python_name": "plain_mouse_disable",
+            "call_style": "runtime"
+        },
+        "text_reset": {
+            "python_name": "plain_text_reset",
+            "call_style": "runtime"
+        },
+        "text_bold": {
+            "python_name": "plain_text_bold",
+            "call_style": "runtime"
+        },
+        "text_dim": {
+            "python_name": "plain_text_dim",
+            "call_style": "runtime"
+        },
+        "text_italic": {
+            "python_name": "plain_text_italic",
+            "call_style": "runtime"
+        },
+        "text_underline": {
+            "python_name": "plain_text_underline",
+            "call_style": "runtime"
+        },
+        "text_blink": {
+            "python_name": "plain_text_blink",
+            "call_style": "runtime"
+        },
+        "text_reverse": {
+            "python_name": "plain_text_reverse",
+            "call_style": "runtime"
+        },
+        "text_strike": {
+            "python_name": "plain_text_strike",
+            "call_style": "runtime"
+        },
+        "text_color_256": {
+            "python_name": "plain_text_color_256",
+            "call_style": "runtime"
+        },
+        "text_color_rgb": {
+            "python_name": "plain_text_color_rgb",
+            "call_style": "runtime"
+        },
+        "set_raw_mode": {
+            "python_name": "plain_set_raw_mode",
+            "call_style": "runtime"
+        },
+        "set_cooked_mode": {
+            "python_name": "plain_set_cooked_mode",
+            "call_style": "runtime"
+        },
+        "get_key": {
+            "python_name": "plain_get_key",
+            "call_style": "runtime"
+        },
+        "get_event": {
+            "python_name": "plain_get_event",
+            "call_style": "runtime"
+        },
+        "create_timer": {
+            "python_name": "plain_create_timer",
+            "call_style": "runtime"
+        },
+        "create_timeout": {
+            "python_name": "plain_create_timeout",
+            "call_style": "runtime"
+        },
+        "start_timer": {
+            "python_name": "plain_start_timer",
+            "call_style": "runtime"
+        },
+        "stop_timer": {
+            "python_name": "plain_stop_timer",
+            "call_style": "runtime"
+        },
+        "cancel_timer": {
+            "python_name": "plain_cancel_timer",
+            "call_style": "runtime"
+        },
+        "wait_for_events": {
+            "python_name": "plain_wait_for_events",
+            "call_style": "runtime"
+        },
+        "run_events": {
+            "python_name": "plain_run_events",
+            "call_style": "runtime"
+        },
+        "stop_events": {
+            "python_name": "plain_stop_events",
+            "call_style": "runtime"
+        },
+        "serial_ports": {
+            "python_name": "plain_serial_ports",
+            "call_style": "runtime"
+        },
+        "serial_open": {
+            "python_name": "plain_serial_open",
+            "call_style": "runtime"
+        },
+        "serial_close": {
+            "python_name": "plain_serial_close",
+            "call_style": "runtime"
+        },
+        "serial_write": {
+            "python_name": "plain_serial_write",
+            "call_style": "runtime"
+        },
+        "serial_read": {
+            "python_name": "plain_serial_read",
+            "call_style": "runtime"
+        },
+        "serial_read_line": {
+            "python_name": "plain_serial_read_line",
+            "call_style": "runtime"
+        },
+        "serial_available": {
+            "python_name": "plain_serial_available",
+            "call_style": "runtime"
+        },
+        "serial_set_timeout": {
+            "python_name": "plain_serial_set_timeout",
+            "call_style": "runtime"
+        },
+        "serial_flush": {
+            "python_name": "plain_serial_flush",
+            "call_style": "runtime"
+        },
+        "serial_set_dtr": {
+            "python_name": "plain_serial_set_dtr",
+            "call_style": "runtime"
+        },
+        "serial_set_rts": {
+            "python_name": "plain_serial_set_rts",
+            "call_style": "runtime"
+        },
+        "serial_get_signals": {
+            "python_name": "plain_serial_get_signals",
+            "call_style": "runtime"
+        },
+        "net_connect": {
+            "python_name": "plain_net_connect",
+            "call_style": "runtime"
+        },
+        "net_close": {
+            "python_name": "plain_net_close",
+            "call_style": "runtime"
+        },
+        "net_write": {
+            "python_name": "plain_net_write",
+            "call_style": "runtime"
+        },
+        "net_read": {
+            "python_name": "plain_net_read",
+            "call_style": "runtime"
+        },
+        "net_read_line": {
+            "python_name": "plain_net_read_line",
+            "call_style": "runtime"
+        },
+        "net_set_timeout": {
+            "python_name": "plain_net_set_timeout",
+            "call_style": "runtime"
+        },
+        "net_listen": {
+            "python_name": "plain_net_listen",
+            "call_style": "runtime"
+        },
+        "net_accept": {
+            "python_name": "plain_net_accept",
+            "call_style": "runtime"
         }
     }
 }
