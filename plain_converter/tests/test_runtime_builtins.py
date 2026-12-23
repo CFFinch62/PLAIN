@@ -75,7 +75,8 @@ class TestMappingCoverage(unittest.TestCase):
     def test_every_helper_is_reachable(self):
         used = {e["python_name"] for e in mapped_names().values()
                 if e.get("call_style") == "runtime"}
-        used |= {"plain_str", "plain_display"}  # chosen by the converter itself
+        # chosen by the converter itself
+        used |= {"plain_str", "plain_display", "plain_remove"}
         self.assertEqual(runtime_helper_names() - used, set())
 
     def test_every_interpreter_builtin_is_mapped(self):
@@ -264,8 +265,68 @@ class TestPlainToPython(unittest.TestCase):
         self.assertEqual(run_python(code), "3.14 pi is 3.14 x2.50 1.50\n")
         rt.plain_set_float_precision(-1)
 
-    def test_display_stays_print_without_precision(self):
-        self.assertIn('print("a" + str(1.5))', to_python('display("a" & 1.5)'))
+    def test_display_output_matches_plain(self):
+        code = to_python(
+            'var score = 85.0\n'
+            'var ok = true\n'
+            'var names = ["a", "b"]\n'
+            'display("Score:", score, ok, names, null, 10 / 4, 10 / 5)\n'
+            'display(v"{score} {ok} {names}")\n'
+            'display("r: " & score & " " & ok & " " & {"k": 1.0})\n'
+            'display(to_string(score) & to_string(ok))\n')
+        self.assertEqual(
+            run_python(code),
+            'Score: 85 true [a, b] null 2.5 2\n'
+            '85 true [a, b]\n'
+            'r: 85 true {"k": 1}\n'
+            '85true\n')
+
+    def test_text_and_whole_numbers_keep_print(self):
+        code = to_python(
+            'fxd limit as integer = 10\n'
+            'var who = "Ann"\n'
+            'var count = 0\n'
+            'count = count + 1\n'
+            'loop i from 1 to 3\n'
+            '    display(who, i, count * 2, limit, len(who))\n'
+            'display(v"{who} has {count}")\n'
+            'display("n=" & count)\n')
+        self.assertNotIn(RUNTIME_BEGIN, code)
+        self.assertIn('print(who, i, count * 2, LIMIT, len(who))', code)
+        self.assertIn('print(f"{who} has {count}")', code)
+        self.assertIn('print("n=" + str(count))', code)
+
+    def test_variable_that_may_hold_other_values_is_converted(self):
+        # count becomes a float, flag is a parameter: neither is certain
+        code = to_python(
+            'var count = 0\n'
+            'count = count + 0.5\n\n'
+            'task Show with (flag)\n'
+            '    display(count, flag)\n')
+        self.assertIn('plain_display(count, flag)', code)
+
+    def test_remove_from_table(self):
+        code = to_python(
+            'var t = {"a": 1, "b": 2}\nremove(t, "b")\n'
+            'var l = [1, 2, 3]\nremove(l, 2)\ndisplay(t, l)\n')
+        self.assertIn('l.remove(2)', code)
+        self.assertEqual(run_python(code), '{"a": 1} [1, 3]\n')
+        self.assertIn('remove(t, "b")', to_plain(code))
+
+    def test_nested_task_assigning_outer_variable(self):
+        code = to_python(
+            'var total = 0\n\n'
+            'task Main()\n'
+            '    var n = 0\n'
+            '    task Bump()\n'
+            '        n = n + 1\n'
+            '        total = total + 1\n'
+            '    Bump()\n'
+            '    Bump()\n'
+            '    display(n, total)\n')
+        self.assertIn('nonlocal n', code)
+        self.assertIn('global total', code)
+        self.assertEqual(run_python(code), '2 2\n')
 
     def test_one_line_builtins(self):
         self.assertIn("open(p, 'rb').read()", to_python('var p = "f"\nvar b = read_binary(p)'))
@@ -286,6 +347,16 @@ class TestPythonToPlain(unittest.TestCase):
         self.assertIn("cursor_pos(1, 2)", to_plain("plain_cursor_pos(1, 2)"))
         self.assertIn("display(x)", to_plain("x = 1\nplain_display(x)"))
         self.assertIn("to_string(x)", to_plain("x = 1\ny = plain_str(x)"))
+
+    def test_text_conversion_is_implicit_in_plain(self):
+        plain = to_plain(
+            'score = 85.0\n'
+            'print(f"scored {plain_str(score)}")\n'
+            'print("r: " + plain_str(score) + plain_str(score > 1))\n'
+            'plain_display(score)\n')
+        self.assertIn('display(v"scored {score}")', plain)
+        self.assertIn('display("r: " & score & (score > 1))', plain)
+        self.assertIn('display(score)', plain)
 
     def test_function_passed_as_callback(self):
         plain = to_plain(

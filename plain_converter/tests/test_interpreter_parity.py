@@ -126,7 +126,7 @@ class TestPlainSemantics(unittest.TestCase):
         self.assertIn('s = "n" + str(1 + 2)', to_python('var s = "n" & 1 + 2'))
 
     def test_concat_converts_values_to_text(self):
-        self.assertIn('"Age: " + str(age)', to_python('var s = "Age: " & age'))
+        self.assertIn('"Age: " + plain_str(age)', to_python('var s = "Age: " & age'))
 
     def test_string_escapes(self):
         self.assertIn(r'"a\tb\n"', to_python(r'var s = "a\tb\n"'))
@@ -134,7 +134,7 @@ class TestPlainSemantics(unittest.TestCase):
 
     def test_vstring_expression_is_converted(self):
         code = to_python(r'var s = v"Name: {person[\"name\"]} ({len(items)})"')
-        self.assertIn("f\"Name: {person['name']} ({len(items)})\"", code)
+        self.assertIn("f\"Name: {plain_str(person['name'])} ({len(items)})\"", code)
 
     def test_constant_references_use_python_name(self):
         code = to_python('fxd limit as integer = 10\n\ntask Main()\n    display(limit)')

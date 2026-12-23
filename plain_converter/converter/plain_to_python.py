@@ -90,8 +90,11 @@ class PlainToPythonConverter:
         self._known_tasks: set[str] = set()    # tasks defined or imported here
         self._warned_calls: set[str] = set()
         self._runtime_used: set[str] = set()   # plain_runtime helpers to copy in
-        self._plain_format = False             # program uses set_float_precision
         self._value_names: set[str] = set()    # variable and parameter names
+        self._text_names: set[str] = set()     # variables that only ever hold text
+        self._int_names: set[str] = set()      # ... or only whole numbers
+        self._enclosing_locals: list[set[str]] = []  # locals of tasks being converted
+        self._bindings: dict[str, list] = {}   # name -> every value given to it
         self._fstring_depth = 0
         self._err_counter = 0
 
@@ -122,13 +125,17 @@ class PlainToPythonConverter:
         self._known_tasks = set()
         self._warned_calls = set()
         self._runtime_used = set()
-        self._plain_format = False
         self._value_names = set()
+        self._text_names = set()
+        self._int_names = set()
+        self._enclosing_locals = []
+        self._bindings = {}
         self._fstring_depth = 0
         self._err_counter = 0
 
         program, errors = parse_plain(source)
         self._prescan(program)
+        self._find_text_names()
         self._globals = {
             stmt.name for stmt in program.statements
             if isinstance(stmt, VarStatement)
@@ -206,12 +213,30 @@ class PlainToPythonConverter:
                     or strip_type_prefix(node.name)[1] == "table"):
                 self._table_names.add(node.name)
             self._value_names.add(node.name)
-        if isinstance(node, CallExpression):
-            if (isinstance(node.function, Identifier)
-                    and node.function.value == "set_float_precision"):
-                self._plain_format = True
+            self._bindings.setdefault(node.name, []).append(node.value)
+        if isinstance(node, AssignStatement) and isinstance(node.name, Identifier):
+            # `&=` always leaves text; other compound forms (and plain
+            # assignment) leave text only if the value is text
+            value = StringLiteral(value="") if node.compound_op == "&" else node.value
+            if node.compound_op not in (None, "&", "+"):
+                value = None
+            self._bindings.setdefault(node.name.value, []).append(value)
+        if isinstance(node, LoopStatement) and node.variable:
+            # A counting loop's variable takes its kind from where it starts
+            # and what it steps by; one that walks a list could be anything
+            if node.iterable is not None or node.start is None:
+                given = [None]
+            else:
+                given = [node.start] + ([node.step] if node.step is not None else [])
+            self._bindings.setdefault(node.variable, []).extend(given)
+        if isinstance(node, SwapStatement):
+            for side in (node.left, node.right):
+                if isinstance(side, Identifier):
+                    self._bindings.setdefault(side.value, []).append(None)
         if isinstance(node, TaskStatement):
             self._value_names.update(name for name, _ in node.parameters)
+            for name, _ in node.parameters:
+                self._bindings.setdefault(name, []).append(None)
         if isinstance(node, FxdStatement):
             self._constants[node.name] = safe_name(node.name.upper())
         elif isinstance(node, TaskStatement):
@@ -225,6 +250,24 @@ class PlainToPythonConverter:
         elif isinstance(node, (list, tuple)):
             for item in node:
                 self._prescan(item)
+
+    def _find_text_names(self) -> None:
+        """Work out which variables only ever hold text, so that showing
+        them needs no conversion. A name counts only if every value given
+        to it anywhere in the file is certainly text."""
+        # Start by assuming every variable qualifies, then drop the ones
+        # with a value that does not, until nothing more changes. (Starting
+        # from the other end would never accept `count = count + 1`.)
+        for names, check in ((self._text_names, self._is_text),
+                             (self._int_names, self._is_whole_number)):
+            names.update(self._bindings)
+            changed = True
+            while changed:
+                changed = False
+                for name in list(names):
+                    if not all(check(v) for v in self._bindings[name]):
+                        names.discard(name)
+                        changed = True
 
     # ---- Statement Conversion ----
 
@@ -343,21 +386,31 @@ class PlainToPythonConverter:
                 param_parts.append(self._name(param_name))
         params = ", ".join(param_parts)
         header = f"{prefix}def {py_name}({params}):"
-        body_lines = self._convert_block(stmt.body, indent + 1)
+        local, assigned = self._task_variables(stmt)
+        self._enclosing_locals.append(local)
+        try:
+            body_lines = self._convert_block(stmt.body, indent + 1)
+        finally:
+            self._enclosing_locals.pop()
         if not body_lines:
             body_lines = f"{INDENT * (indent + 1)}pass"
-        # Python needs a `global` line before a function may rebind a
-        # module-level variable; PLAIN does not.
-        rebound = self._rebound_globals(stmt)
-        if rebound:
-            names = ", ".join(self._name(n) for n in rebound)
-            body_lines = f"{INDENT * (indent + 1)}global {names}\n{body_lines}"
+        # Python needs a `global` (or, for a task inside a task, `nonlocal`)
+        # line before a function may rebind an outer variable; PLAIN does not.
+        outer = set().union(*self._enclosing_locals) if self._enclosing_locals else set()
+        declarations = (
+            ("nonlocal", [n for n in assigned if n not in local and n in outer]),
+            ("global", [n for n in assigned
+                        if n not in local and n not in outer and n in self._globals]),
+        )
+        for keyword_, names in reversed(declarations):
+            if names:
+                joined = ", ".join(self._name(n) for n in names)
+                body_lines = f"{INDENT * (indent + 1)}{keyword_} {joined}\n{body_lines}"
         return f"{header}\n{body_lines}"
 
-    def _rebound_globals(self, task: TaskStatement) -> list[str]:
-        """Module-level variables that this task assigns to."""
-        if not self._globals:
-            return []
+    def _task_variables(self, task: TaskStatement) -> tuple[set[str], list[str]]:
+        """(names the task declares itself, names it assigns to), not
+        counting what tasks defined inside it declare or assign."""
         local = {name for name, _ in task.parameters}
         assigned: list[str] = []
 
@@ -366,6 +419,8 @@ class PlainToPythonConverter:
                 assigned.append(target.value)
 
         def walk(node) -> None:
+            if isinstance(node, TaskStatement):
+                return
             if isinstance(node, (VarStatement, FxdStatement)):
                 local.add(node.name)
             elif isinstance(node, LoopStatement) and node.variable:
@@ -385,7 +440,7 @@ class PlainToPythonConverter:
                     walk(item)
 
         walk(task.body)
-        return [n for n in assigned if n in self._globals and n not in local]
+        return local, assigned
 
     def _convert_var(self, stmt: VarStatement, prefix: str) -> str:
         """Convert var statement to Python assignment with optional type hint."""
@@ -842,8 +897,6 @@ class PlainToPythonConverter:
                 i = end + 1  # not an expression: leave it as literal text
                 continue
             add_text(value[text_start:i])
-            if self._plain_format:
-                converted = f"{self._runtime('plain_str')}({converted})"
             parts.append("{" + converted + "}")
             i = text_start = end + 1
         add_text(value[text_start:])
@@ -863,6 +916,10 @@ class PlainToPythonConverter:
             text = self._convert_expr(expr)
         finally:
             self._fstring_depth -= 1
+        if not self._prints_alike(expr):
+            # Python would write True, 85.0 or ['a'] where PLAIN writes
+            # true, 85 and [a]
+            return f"{self._runtime('plain_str')}({text})"
         if isinstance(expr, (TableLiteral,)) or text.startswith("{"):
             text = f"({text})"
         return text
@@ -903,8 +960,12 @@ class PlainToPythonConverter:
         """True if the expression certainly produces a string."""
         if isinstance(expr, (StringLiteral, InterpolatedString)):
             return True
+        if isinstance(expr, Identifier):
+            return expr.value in self._text_names
         if isinstance(expr, InfixExpression) and expr.operator == "&":
             return True
+        if isinstance(expr, InfixExpression) and expr.operator == "+":
+            return self._is_text(expr.left) and self._is_text(expr.right)
         if isinstance(expr, CallExpression) and isinstance(expr.function, Identifier):
             return expr.function.value in (
                 "to_string", "upper", "lower", "trim", "join", "substring",
@@ -912,14 +973,38 @@ class PlainToPythonConverter:
             )
         return False
 
+    def _is_whole_number(self, expr: Expression | None) -> bool:
+        """True if the expression certainly produces an integer."""
+        if isinstance(expr, IntegerLiteral):
+            return True
+        if isinstance(expr, Identifier):
+            return expr.value in self._int_names
+        if isinstance(expr, PrefixExpression) and expr.operator == "-":
+            return self._is_whole_number(expr.right)
+        if isinstance(expr, InfixExpression) and expr.operator in ("+", "-", "*", "//", "%"):
+            return (self._is_whole_number(expr.left)
+                    and self._is_whole_number(expr.right))
+        if isinstance(expr, CallExpression) and isinstance(expr.function, Identifier):
+            return (expr.function.value in ("len", "to_int", "random_int")
+                    and expr.function.value not in self._known_tasks)
+        return False
+
+    def _prints_alike(self, expr: Expression | None) -> bool:
+        """True if Python's own text form of the value is certain to be the
+        same as PLAIN's: text and whole numbers. Anything else might be a
+        boolean, float, list, table or null, which the two write differently."""
+        return self._is_text(expr) or self._is_whole_number(expr)
+
     def _concat_operand(self, expr: Expression | None, min_prec: int,
                         strict: bool) -> str:
         """Convert one side of `&`. PLAIN's & turns any value into text;
-        Python's + does not, so wrap non-text operands in str()."""
+        Python's + does not, so non-text operands are converted, using
+        PLAIN's text form of the value."""
         if self._is_text(expr):
             return self._wrap(expr, min_prec, strict)
-        to_text = self._runtime("plain_str") if self._plain_format else "str"
-        return f"{to_text}({self._convert_expr(expr)})"
+        if self._is_whole_number(expr):
+            return f"str({self._convert_expr(expr)})"
+        return f"{self._runtime('plain_str')}({self._convert_expr(expr)})"
 
     def _runtime(self, helper: str) -> str:
         """Note that a plain_runtime helper is used; returns its name."""
@@ -990,17 +1075,25 @@ class PlainToPythonConverter:
 
             converted_args = [self._convert_expr(a) for a in expr.arguments]
 
+            if (func_name == "remove" and len(expr.arguments) == 2
+                    and isinstance(expr.arguments[0], Identifier)
+                    and expr.arguments[0].value in self._table_names):
+                # A Python dict has no .remove(); the helper takes either
+                return f"{self._runtime('plain_remove')}({', '.join(converted_args)})"
+
             if call_style == "runtime":
                 # Copied into the output from stdlib_mapping/plain_runtime.py
                 return f"{self._runtime(mapping['python_name'])}({', '.join(converted_args)})"
 
             if call_style == "function":
                 py_name = mapping["python_name"]
-                if self._plain_format and func_name in ("display", "to_string"):
-                    # Fixed float precision is in force somewhere in this
-                    # program, so text must be produced PLAIN's way.
-                    py_name = self._runtime(
-                        "plain_display" if func_name == "display" else "plain_str")
+                if func_name == "to_string":
+                    py_name = self._runtime("plain_str")
+                elif func_name == "display" and not all(
+                        self._prints_alike(a) for a in expr.arguments):
+                    # print() would write True, 85.0 or ['a'] where PLAIN
+                    # writes true, 85 and [a]
+                    py_name = self._runtime("plain_display")
                 args_str = ", ".join(converted_args)
                 return f"{py_name}({args_str})"
 

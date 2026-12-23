@@ -1344,7 +1344,15 @@ The converter had drifted from the Go interpreter. Before these fixes, 26 of the
 
 **Keeping it in step:** `plain_parser.py` is a hand-maintained copy of the Go lexer/parser. When the language grammar or built-in list changes, update it and both `stdlib_mapping/*.json` files, then re-run the converter over `examples/` and check the output with `./plain -parse`.
 
-**Known gaps:** Python comprehensions, lambdas, ternaries, list slices, string repetition; display formatting differences (`true`/`True`, list and float printing) in programs that do not call `set_float_precision`.
+**Known gaps:** Python comprehensions, lambdas, ternaries, list slices, string repetition; table entry order (PLAIN tables are unordered, Python dicts keep insertion order).
+
+#### 2026-12-23 — Converted Python prints what PLAIN prints
+
+- ✅ **plain_to_python.py:** `display` → `plain_display`, `to_string` → `plain_str`, and operands of `&` and `{…}` in v-strings are wrapped in `plain_str`, always (previously only in programs that called `set_float_precision`). To keep simple programs readable, a value that is certainly text or a whole number keeps `print`/`str`/bare `{…}`: `_find_text_names()` works out which variables only ever hold text (`_text_names`) or integers (`_int_names`) from every value bound to them in the file (parameters and list-loop variables never qualify).
+- ✅ **python_to_plain.py:** `plain_str(x)` is dropped inside f-strings and as an operand of string `+`, since `&` and v-strings convert by themselves.
+- ✅ Nested tasks that assign an enclosing task's variable get `nonlocal` (found through the timer example `check_interpreter.plain`).
+- ✅ `remove(table, key)` on a known table → `plain_remove` (a dict has no `.remove()`).
+- Example sweep: 55 of 68 runnable examples print identical output in Python; the rest differ only by random numbers, timing, table order, working directory, or needing input/hardware.
 
 #### 2026-12-23 — Every PLAIN built-in mapped
 

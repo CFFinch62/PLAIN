@@ -1223,7 +1223,7 @@ Use **Tools → Convert File** (or press `Ctrl+Shift+C`). The IDE auto-detects t
 | `@dataclass class X` | `record X:` |
 | `Person(name="Al", age=3)` | `Person(name: "Al", age: 3)` |
 | `True/False/None` | `true/false/null` |
-| `print(x)` | `display(x)` |
+| `print(x)`, `plain_display(x)` | `display(x)` |
 | `import x` / `from x import y` | `use:` block |
 | `time.sleep(0.5)` | `sleep(500)` |
 | `if __name__ == "__main__": main()` | *(dropped — PLAIN runs `Main` by itself)* |
@@ -1234,7 +1234,8 @@ The two languages disagree in a few places. The converter adjusts the code so th
 
 - **Grouping.** Parentheses are added or removed so the calculation comes out the same. PLAIN and Python do not rank every operator alike: in PLAIN `not a == b` means `(not a) == b`, `-2 ** 2` is `4`, and `&` is applied after `+`. So PLAIN's `-2 ** 2` becomes `(-2) ** 2` in Python, and Python's `not a == b` becomes `not (a == b)` in PLAIN.
 - **Where a variable lives.** A Python variable lasts for the whole function. A PLAIN variable lasts only inside the block (`if`, `loop`, `attempt`) that declares it. When Python code sets a variable inside a block and uses it afterwards, the converter declares it first with `var name = null` just above that block.
-- **Changing a top-level variable.** A PLAIN task can assign to a variable declared outside any task. Python needs a `global` line for that, so the converter adds one.
+- **Changing a top-level variable.** A PLAIN task can assign to a variable declared outside any task. Python needs a `global` line for that, so the converter adds one. A task defined inside another task gets a `nonlocal` line the same way.
+- **Printed output.** Python writes `True`, `['red', 'green']`, `85.0` and `None` where PLAIN writes `true`, `[red, green]`, `85` and `null`. So that a converted program prints exactly what the PLAIN program printed, `display(…)` becomes `plain_display(…)`, and values joined with `&` or placed in a `v"…"` string go through `plain_str(…)`. Where the converter can tell that a value is always text or a whole number, which both languages write alike, it uses ordinary `print(…)` and `str(…)`. Converting back to PLAIN removes these again.
 - **Constants.** `fxd limit as integer = 10` becomes `LIMIT: Final[int] = 10`, and every use of `limit` is renamed to match.
 - **Reserved words.** A name that is a keyword in the other language gets a trailing underscore: PLAIN `var class` becomes `class_`, and Python `step` becomes `step_`.
 - **Error handlers.** `handle "text"` clauses become one `except` block that checks which text the message contains. If no clause matches, the error is raised again, as in PLAIN.
@@ -1278,7 +1279,7 @@ Read the warnings the converter prints: each one names something it could not tr
 
 - **Serial functions need pyserial** — A converted program that uses `serial_open()` and the other `serial_…` functions needs the pyserial package (`pip install pyserial`). Every other built-in uses only what comes with Python.
 - **Keyboard and mouse input** — `get_key()` and `get_event()` need a real terminal, as they do in PLAIN.
-- **Printed output looks different** — Python prints `True`, `['red', 'green']` and `85.0` where PLAIN prints `true`, `[red, green]` and `85`. A program that calls `set_float_precision()` is the exception: its `display()` calls are converted so the output matches PLAIN.
+- **Tables print in a different order** — PLAIN does not keep the entries of a table in any particular order; Python keeps them in the order they were added. A whole table shown with `display()` can therefore list its entries differently.
 - **Records that use `with`** — Converted as inheritance; check the field order.
 
 The converter handles the most common constructs. Complex or advanced features may require manual adjustment after conversion.

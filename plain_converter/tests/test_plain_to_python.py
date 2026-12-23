@@ -119,7 +119,7 @@ class TestExpressionConversion(unittest.TestCase):
         self.assertIn('not flag', result.code)
 
     def test_vstring_to_fstring(self):
-        result = self.converter.convert('var msg = v"Hello {name}"')
+        result = self.converter.convert('var name = "Ann"\nvar msg = v"Hello {name}"')
         self.assertIn('f"Hello {name}"', result.code)
 
     def test_list_literal(self):

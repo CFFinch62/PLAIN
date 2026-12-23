@@ -84,6 +84,18 @@ def plain_display(*values):
     print(" ".join(plain_str(value) for value in values))
 
 
+def plain_remove(collection, item):
+    """remove(list, value) or remove(table, key)."""
+    if isinstance(collection, dict):
+        if item not in collection:
+            raise Exception("remove() key not found in table")
+        del collection[item]
+    elif item in collection:
+        collection.remove(item)
+    else:
+        raise Exception("remove() item not found in list")
+
+
 def plain_type_of(value):
     """type_of(value): PLAIN's name for the value's type."""
     if value is None:

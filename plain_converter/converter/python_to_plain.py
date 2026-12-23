@@ -281,7 +281,7 @@ class PythonToPlainConverter:
                 return "integer"
             if func_name in ("float", "to_float"):
                 return "float"
-            if func_name in ("str", "to_string"):
+            if func_name in ("str", "plain_str", "to_string"):
                 return "string"
             if func_name in ("bool",):
                 return "boolean"
@@ -1283,9 +1283,24 @@ class PythonToPlainConverter:
             )
         prec = _PLAIN_PREC.get(op, 9)
         right_assoc = op == "**"
-        left = self._operand(node.left, prec, strict=right_assoc)
-        right = self._operand(node.right, prec, strict=not right_assoc)
+        left_node, right_node = node.left, node.right
+        if op == "&" and isinstance(node.op, ast.Add):
+            # PLAIN's & turns both sides into text by itself
+            left_node = self._without_plain_str(left_node)
+            right_node = self._without_plain_str(right_node)
+        left = self._operand(left_node, prec, strict=right_assoc)
+        right = self._operand(right_node, prec, strict=not right_assoc)
         return f"{left} {op} {right}"
+
+    @staticmethod
+    def _without_plain_str(node: ast.expr) -> ast.expr:
+        """x for plain_str(x): the wrapper plain2py adds where PLAIN turns
+        a value into text without being asked."""
+        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                and node.func.id == "plain_str" and len(node.args) == 1
+                and not node.keywords):
+            return node.args[0]
+        return node
 
     def _is_string_expr(self, node: ast.expr) -> bool:
         """Check if an expression is likely a string."""
@@ -1298,7 +1313,7 @@ class PythonToPlainConverter:
                     or self._is_string_expr(node.right))
         if isinstance(node, ast.Call):
             name = self._get_call_name(node)
-            if name in ("str", "to_string", "upper", "lower", "strip",
+            if name in ("str", "plain_str", "to_string", "upper", "lower", "strip",
                         "join", "replace", "chr"):
                 return True
         return False
@@ -1655,7 +1670,7 @@ class PythonToPlainConverter:
                     )
                 # The whole v-string is one PLAIN string literal, so quotes
                 # inside an embedded expression must be escaped as well.
-                expr = self._convert_expr(value.value)
+                expr = self._convert_expr(self._without_plain_str(value.value))
                 parts.append("{" + escape_plain_string(expr) + "}")
             else:
                 parts.append(escape_plain_string(self._convert_expr(value)))
