@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"net"
 	"testing"
 )
 
@@ -267,5 +268,66 @@ func TestNetAcceptNotListener(t *testing.T) {
 	result := fn(mockConn)
 	if _, ok := result.(*ErrorValue); !ok {
 		t.Error("net_accept() on a client connection should return an error")
+	}
+}
+
+// ============================================================
+// Network I/O — Loopback Tests
+// ============================================================
+
+func TestNetLoopback(t *testing.T) {
+	builtins := GetBuiltins()
+	call := func(name string, args ...Value) Value {
+		t.Helper()
+		result := builtins[name].Fn(args...)
+		if err, ok := result.(*ErrorValue); ok {
+			t.Fatalf("%s() failed: %s", name, err.String())
+		}
+		return result
+	}
+
+	// Find a free port
+	probe, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Skipf("cannot listen on loopback: %v", err)
+	}
+	port := int64(probe.Addr().(*net.TCPAddr).Port)
+	probe.Close()
+
+	listener := call("net_listen", NewInteger(port))
+	client := call("net_connect", NewString("127.0.0.1"), NewInteger(port))
+	server := call("net_accept", listener)
+	call("net_set_timeout", server, NewInteger(2000))
+
+	// net_read() must return what net_read_line() buffered but did not use
+	call("net_write", client, NewString("hello\nworld"))
+	if got := call("net_read_line", server).String(); got != "hello" {
+		t.Errorf("net_read_line() = %q, want %q", got, "hello")
+	}
+	if got := call("net_read", server, NewInteger(5)).String(); got != "world" {
+		t.Errorf("net_read() after net_read_line() = %q, want %q", got, "world")
+	}
+
+	// A listener is not a connection: errors, not panics
+	for _, name := range []string{"net_read_line"} {
+		if _, ok := builtins[name].Fn(listener).(*ErrorValue); !ok {
+			t.Errorf("%s(listener) should return an error", name)
+		}
+	}
+	if _, ok := builtins["net_write"].Fn(listener, NewString("x")).(*ErrorValue); !ok {
+		t.Error("net_write(listener, ...) should return an error")
+	}
+	if _, ok := builtins["net_read"].Fn(listener, NewInteger(1)).(*ErrorValue); !ok {
+		t.Error("net_read(listener, ...) should return an error")
+	}
+	if _, ok := builtins["net_set_timeout"].Fn(listener, NewInteger(1)).(*ErrorValue); !ok {
+		t.Error("net_set_timeout(listener, ...) should return an error")
+	}
+
+	call("net_close", client)
+	call("net_close", server)
+	call("net_close", listener) // used to panic
+	if _, ok := builtins["net_close"].Fn(listener).(*ErrorValue); !ok {
+		t.Error("closing a listener twice should return an error")
 	}
 }

@@ -247,3 +247,40 @@ func TestFileIOErrors(t *testing.T) {
 		t.Error("open should error for invalid mode")
 	}
 }
+
+// read_line() buffers ahead; later reads on the same handle must see
+// that data instead of skipping it.
+func TestReadsOnOneHandleShareABuffer(t *testing.T) {
+	builtins := GetBuiltins()
+	path := filepath.Join(t.TempDir(), "lines.txt")
+	if err := os.WriteFile(path, []byte("one\ntwo\nthree\nrest of\nthe file"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	handle := builtins["open"].Fn(NewString(path), NewString("r"))
+	if _, ok := handle.(*FileHandleValue); !ok {
+		t.Fatalf("open() failed: %s", handle.String())
+	}
+	for _, want := range []string{"one", "two", "three"} {
+		if got := builtins["read_line"].Fn(handle).String(); got != want {
+			t.Errorf("read_line() = %q, want %q", got, want)
+		}
+	}
+	if got := builtins["read"].Fn(handle).String(); got != "rest of\nthe file" {
+		t.Errorf("read() after read_line() = %q, want the rest of the file", got)
+	}
+	if got := builtins["read_line"].Fn(handle); got != NULL {
+		t.Errorf("read_line() at end of file = %s, want null", got.String())
+	}
+	builtins["close"].Fn(handle)
+
+	handle = builtins["open"].Fn(NewString(path), NewString("rb"))
+	if got := builtins["read_line"].Fn(handle).String(); got != "one" {
+		t.Errorf("read_line() = %q, want %q", got, "one")
+	}
+	bytesRead, ok := builtins["read_bytes"].Fn(handle, NewInteger(3)).(*BytesValue)
+	if !ok || string(bytesRead.Data) != "two" {
+		t.Errorf("read_bytes() after read_line() did not return \"two\"")
+	}
+	builtins["close"].Fn(handle)
+}

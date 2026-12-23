@@ -1,7 +1,9 @@
 package runtime
 
 import (
+	"bufio"
 	"fmt"
+	"os"
 	"strings"
 )
 
@@ -162,6 +164,18 @@ type FileHandleValue struct {
 	Mode     string
 	Handle   interface{} // *os.File
 	IsBinary bool
+	// Reader buffers reads from Handle. Every read on the handle must go
+	// through it: read_line() reads ahead, and that data would be lost to
+	// a later read that went straight to the file.
+	Reader *bufio.Reader
+}
+
+// BufferedReader returns the handle's reader, creating it on first use.
+func (v *FileHandleValue) BufferedReader() *bufio.Reader {
+	if v.Reader == nil {
+		v.Reader = bufio.NewReader(v.Handle.(*os.File))
+	}
+	return v.Reader
 }
 
 func (v *FileHandleValue) Type() string   { return "file_handle" }

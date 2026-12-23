@@ -5,6 +5,7 @@ package runtime
 import (
 	"bufio"
 	"fmt"
+	"io"
 	"net"
 	"strings"
 	"time"
@@ -69,11 +70,12 @@ func getNetBuiltins() map[string]*BuiltinValue {
 				if !nc.IsOpen {
 					return NewError("net_close() connection already closed")
 				}
-				conn := nc.Handle.(net.Conn)
+				// A handle is either a connection or a listener; both can be closed
+				closer := nc.Handle.(io.Closer)
 				nc.IsOpen = false
 				nc.Handle = nil
 				nc.Reader = nil
-				err := conn.Close()
+				err := closer.Close()
 				if err != nil {
 					return NewError("net_close() failed: %s", err.Error())
 				}
@@ -92,6 +94,9 @@ func getNetBuiltins() map[string]*BuiltinValue {
 				}
 				if !nc.IsOpen {
 					return NewError("net_write() connection is closed")
+				}
+				if nc.IsServer {
+					return NewError("net_write() cannot be used on a listener; use net_accept() to get a connection")
 				}
 				conn := nc.Handle.(net.Conn)
 				var data []byte
@@ -123,6 +128,9 @@ func getNetBuiltins() map[string]*BuiltinValue {
 				if !nc.IsOpen {
 					return NewError("net_read() connection is closed")
 				}
+				if nc.IsServer {
+					return NewError("net_read() cannot be used on a listener; use net_accept() to get a connection")
+				}
 				count, ok := args[1].(*IntegerValue)
 				if !ok {
 					return NewError("net_read() second argument must be an integer (byte count)")
@@ -130,9 +138,11 @@ func getNetBuiltins() map[string]*BuiltinValue {
 				if count.Val <= 0 {
 					return NewError("net_read() count must be positive")
 				}
-				conn := nc.Handle.(net.Conn)
+				// Read through the shared reader so that data net_read_line()
+				// has already buffered is returned rather than lost
+				reader := nc.Reader.(*bufio.Reader)
 				buf := make([]byte, count.Val)
-				n, err := conn.Read(buf)
+				n, err := reader.Read(buf)
 				if err != nil {
 					return NewError("net_read() failed: %s", err.Error())
 				}
@@ -151,6 +161,9 @@ func getNetBuiltins() map[string]*BuiltinValue {
 				}
 				if !nc.IsOpen {
 					return NewError("net_read_line() connection is closed")
+				}
+				if nc.IsServer {
+					return NewError("net_read_line() cannot be used on a listener; use net_accept() to get a connection")
 				}
 				reader := nc.Reader.(*bufio.Reader)
 				line, err := reader.ReadString('\n')
@@ -174,6 +187,9 @@ func getNetBuiltins() map[string]*BuiltinValue {
 				}
 				if !nc.IsOpen {
 					return NewError("net_set_timeout() connection is closed")
+				}
+				if nc.IsServer {
+					return NewError("net_set_timeout() cannot be used on a listener; use net_accept() to get a connection")
 				}
 				ms, ok := args[1].(*IntegerValue)
 				if !ok {

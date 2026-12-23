@@ -1358,7 +1358,7 @@ All built-ins registered in `internal/runtime/builtins*.go` now have a Python ma
 - ✅ **`plain_ide.spec`:** `plain_runtime.py` is bundled as a data file (it is read as text).
 - ✅ **Tests:** `tests/test_runtime_builtins.py` (27 tests). Helper output was compared with the interpreter for graphics, timers, file handles, network loopback and (through a pseudo-terminal) keys and mouse events.
 
-**Interpreter bugs found while comparing (not copied into the helpers):** `read_line()` on a file handle and `net_read_line()` each create a new `bufio.Reader` per call, so data buffered by one call is lost to the next `read()`/`net_read()`/`read_line()`; `net_close()` on a listener from `net_listen()` panics (`*net.TCPListener is not net.Conn`).
+**Interpreter bugs found while comparing (fixed in the interpreter the same day):** `read_line()` on a file handle created a new `bufio.Reader` per call, so the data it had read ahead was lost to the next `read()`/`read_line()`/`read_bytes()`; `net_read()` bypassed the connection's reader and lost what `net_read_line()` had buffered; `net_close()` on a listener from `net_listen()` panicked. File handles now keep one reader (`FileHandleValue.BufferedReader()`), `net_read()` reads through the connection's reader, and using a listener where a connection is needed is an error rather than a panic.
 
 **Adding a built-in:** if Python has a one-line equivalent, add a JSON entry; otherwise add a `plain_<name>` function to `plain_runtime.py` and a `"call_style": "runtime"` entry.
 

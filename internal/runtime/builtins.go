@@ -1,7 +1,6 @@
 package runtime
 
 import (
-	"bufio"
 	"fmt"
 	"io"
 	"io/ioutil"
@@ -1782,6 +1781,7 @@ func GetBuiltins() map[string]*BuiltinValue {
 				file := handle.Handle.(*os.File)
 				err := file.Close()
 				handle.Handle = nil
+				handle.Reader = nil
 				if err != nil {
 					return NewError("close() failed: %s", err.Error())
 				}
@@ -1804,8 +1804,7 @@ func GetBuiltins() map[string]*BuiltinValue {
 				if handle.Handle == nil {
 					return NewError("read() file is closed")
 				}
-				file := handle.Handle.(*os.File)
-				content, err := io.ReadAll(file)
+				content, err := io.ReadAll(handle.BufferedReader())
 				if err != nil {
 					return NewError("read() failed: %s", err.Error())
 				}
@@ -1831,9 +1830,7 @@ func GetBuiltins() map[string]*BuiltinValue {
 				if handle.Handle == nil {
 					return NewError("read_line() file is closed")
 				}
-				file := handle.Handle.(*os.File)
-				reader := bufio.NewReader(file)
-				line, err := reader.ReadString('\n')
+				line, err := handle.BufferedReader().ReadString('\n')
 				if err != nil {
 					if err == io.EOF {
 						if line == "" {
@@ -1866,10 +1863,12 @@ func GetBuiltins() map[string]*BuiltinValue {
 				if handle.Handle == nil {
 					return NewError("read_bytes() file is closed")
 				}
-				file := handle.Handle.(*os.File)
+				if count.Val < 0 {
+					return NewError("read_bytes() count must not be negative")
+				}
 				buf := make([]byte, count.Val)
-				n, err := file.Read(buf)
-				if err != nil && err != io.EOF {
+				n, err := io.ReadFull(handle.BufferedReader(), buf)
+				if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
 					return NewError("read_bytes() failed: %s", err.Error())
 				}
 				return &BytesValue{Data: buf[:n]}
