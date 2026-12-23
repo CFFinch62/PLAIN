@@ -1,4 +1,4 @@
-# PLAIN v1.0.0 Release Checklist
+# PLAIN v1.0.1 Release Checklist
 
 Quick reference checklist for releasing PLAIN to the world.
 
@@ -33,7 +33,7 @@ Quick reference checklist for releasing PLAIN to the world.
 ## Build & Package (1 week before)
 
 ### Interpreter
-- [ ] Run build script: `./scripts/build-release.sh 1.0.0`
+- [ ] Run build script: `./scripts/build-release.sh 1.0.1`
 - [ ] Verify binaries work on:
   - [ ] Linux (Ubuntu/Debian)
   - [ ] macOS (Intel)
@@ -61,11 +61,11 @@ Quick reference checklist for releasing PLAIN to the world.
 ## Release Day
 
 ### GitHub Release
-- [ ] Create and push tag: `git tag -a v1.0.0 -m "Release v1.0.0"`
-- [ ] Push to GitHub: `git push origin v1.0.0`
+- [ ] Create and push tag: `git tag -a v1.0.1 -m "Release v1.0.1"`
+- [ ] Push to GitHub: `git push origin v1.0.1`
 - [ ] Create GitHub Release:
-  - [ ] Choose tag v1.0.0
-  - [ ] Title: "PLAIN v1.0.0 - First Public Release"
+  - [ ] Choose tag v1.0.1
+  - [ ] Title: "PLAIN v1.0.1"
   - [ ] Paste release notes
   - [ ] Upload all platform binaries
   - [ ] Upload checksums file
@@ -73,7 +73,7 @@ Quick reference checklist for releasing PLAIN to the world.
   - [ ] Publish!
 
 ### Website
-- [ ] Update marketing-website with v1.0.0 announcement
+- [ ] Update marketing-website with v1.0.1 announcement
 - [ ] Add download buttons linking to GitHub releases
 - [ ] Update screenshots/demos
 - [ ] Deploy website updates
@@ -122,7 +122,7 @@ Track these metrics:
 No critical known issues at this time. Any issues discovered after release should be:
 - Documented in GitHub Issues
 - Added to CHANGELOG.md for the next release
-- Listed in release notes if they affect v1.0.0
+- Listed in release notes if they affect v1.0.1
 
 ---
 
@@ -130,11 +130,11 @@ No critical known issues at this time. Any issues discovered after release shoul
 
 ```bash
 # Build all releases
-./scripts/build-release.sh 1.0.0
+./scripts/build-release.sh 1.0.1
 
 # Create git tag
-git tag -a v1.0.0 -m "Release v1.0.0"
-git push origin v1.0.0
+git tag -a v1.0.1 -m "Release v1.0.1"
+git push origin v1.0.1
 
 # Test interpreter
 go test ./...

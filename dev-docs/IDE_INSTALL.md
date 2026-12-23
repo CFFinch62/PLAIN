@@ -7,13 +7,13 @@ If you downloaded a Linux release package:
 ### Quick Install
 
 ```bash
-cd plain-v1.0.0-linux-amd64/
+cd plain-v1.0.1-linux-amd64/
 ./install.sh
 ```
 
 This will install:
-- **PLAIN interpreter** to `~/.local/share/plain-v1.0.0/plain`
-- **PLAIN IDE** (compiled) to `~/.local/share/plain-v1.0.0/bin/plain-ide`
+- **PLAIN interpreter** to `~/.local/share/plain-v1.0.1/plain`
+- **PLAIN IDE** (compiled) to `~/.local/share/plain-v1.0.1/bin/plain-ide`
 - **Desktop menu entry** for the IDE
 - **Symlinks** in `~/.local/bin/` for both `plain` and `plain-ide` commands
 - **Documentation** and **examples**
@@ -33,7 +33,7 @@ After installation:
 ### Uninstall
 
 ```bash
-rm -rf ~/.local/share/plain-v1.0.0
+rm -rf ~/.local/share/plain-v1.0.1
 rm ~/.local/bin/plain
 rm ~/.local/bin/plain-ide
 rm ~/.local/share/applications/plain-ide.desktop

@@ -35,7 +35,7 @@ PLAIN consists of two main components:
 - [ ] Update "Author" section in README
 
 #### 4. Version Management
-- [ ] Decide on version number (suggest: v1.0.0)
+- [ ] Decide on version number (suggest: v1.0.1)
 - [ ] Add version to interpreter (`plain --version`)
 - [ ] Add version to IDE (About dialog)
 - [ ] Tag repository with version
@@ -70,7 +70,7 @@ lipo -create releases/plain-macos-amd64 releases/plain-macos-arm64 \
 
 Each platform package should include:
 ```
-plain-v1.0.0-{platform}/
+plain-v1.0.1-{platform}/
 ├── plain[.exe]           # Interpreter executable
 ├── README.md             # Quick start guide
 ├── LICENSE               # License file
@@ -133,7 +133,7 @@ CMD ["python", "main.py"]
 #### Package Structure for IDE
 
 ```
-plain-ide-v1.0.0-{platform}/
+plain-ide-v1.0.1-{platform}/
 ├── PLAIN-IDE[.exe]       # IDE executable
 ├── README.md             # Installation guide
 ├── LICENSE
@@ -149,27 +149,27 @@ plain-ide-v1.0.0-{platform}/
 ### 1. GitHub Releases (Primary Distribution)
 
 **Steps:**
-1. Create Git tag: `git tag -a v1.0.0 -m "PLAIN v1.0.0 - First Release"`
-2. Push tag: `git push origin v1.0.0`
+1. Create Git tag: `git tag -a v1.0.1 -m "PLAIN v1.0.1"`
+2. Push tag: `git push origin v1.0.1`
 3. Create GitHub Release:
    - Go to https://github.com/yourusername/plain/releases
    - Click "Draft a new release"
-   - Choose tag v1.0.0
-   - Title: "PLAIN v1.0.0 - First Release"
+   - Choose tag v1.0.1
+   - Title: "PLAIN v1.0.1"
    - Write release notes
    - Upload binaries:
-     - `plain-v1.0.0-linux-amd64.tar.gz`
-     - `plain-v1.0.0-macos-universal.tar.gz`
-     - `plain-v1.0.0-windows-amd64.zip`
-     - `plain-ide-v1.0.0-linux-amd64.tar.gz`
-     - `plain-ide-v1.0.0-macos-universal.tar.gz`
-     - `plain-ide-v1.0.0-windows-amd64.zip`
+     - `plain-v1.0.1-linux-amd64.tar.gz`
+     - `plain-v1.0.1-macos-universal.tar.gz`
+     - `plain-v1.0.1-windows-amd64.zip`
+     - `plain-ide-v1.0.1-linux-amd64.tar.gz`
+     - `plain-ide-v1.0.1-macos-universal.tar.gz`
+     - `plain-ide-v1.0.1-windows-amd64.zip`
    - Publish release
 
 ### 2. Website (marketing-website/)
 
 **Deploy marketing website:**
-- Update website with v1.0.0 announcement
+- Update website with v1.0.1 announcement
 - Add download links to GitHub releases
 - Include quick start guide
 - Add screenshots/videos of IDE
@@ -207,11 +207,11 @@ snap install plain
 **Linux/macOS:**
 ```bash
 # Download and extract
-wget https://github.com/yourusername/plain/releases/download/v1.0.0/plain-v1.0.0-linux-amd64.tar.gz
-tar -xzf plain-v1.0.0-linux-amd64.tar.gz
+wget https://github.com/yourusername/plain/releases/download/v1.0.1/plain-v1.0.1-linux-amd64.tar.gz
+tar -xzf plain-v1.0.1-linux-amd64.tar.gz
 
 # Move to system path
-sudo mv plain-v1.0.0-linux-amd64/plain /usr/local/bin/
+sudo mv plain-v1.0.1-linux-amd64/plain /usr/local/bin/
 
 # Verify installation
 plain --version
@@ -311,7 +311,7 @@ Create `scripts/build-release.sh`:
 #!/bin/bash
 set -e
 
-VERSION="1.0.0"
+VERSION="1.0.1"
 PLATFORMS=("linux/amd64" "darwin/amd64" "darwin/arm64" "windows/amd64")
 
 echo "Building PLAIN v${VERSION}..."

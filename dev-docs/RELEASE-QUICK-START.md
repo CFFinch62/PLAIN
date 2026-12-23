@@ -73,17 +73,17 @@ Once you have access to all platforms and want polished installers:
 
 ```bash
 # First build the release
-./scripts/build-release.sh 1.0.0
+./scripts/build-release.sh 1.0.1
 
 # Then create DEB
-./scripts/build-deb.sh 1.0.0
+./scripts/build-deb.sh 1.0.1
 
-# Result: releases/plain_1.0.0_amd64.deb
+# Result: releases/plain_1.0.1_amd64.deb
 ```
 
 **Install:**
 ```bash
-sudo dpkg -i plain_1.0.0_amd64.deb
+sudo dpkg -i plain_1.0.1_amd64.deb
 sudo apt-get install -f  # Fix dependencies
 ```
 
@@ -91,15 +91,15 @@ sudo apt-get install -f  # Fix dependencies
 
 ```bash
 # First build the release
-./scripts/build-release.sh 1.0.0
+./scripts/build-release.sh 1.0.1
 
 # Then create DMG
-./scripts/build-dmg.sh 1.0.0 amd64  # Intel
-./scripts/build-dmg.sh 1.0.0 arm64  # Apple Silicon
+./scripts/build-dmg.sh 1.0.1 amd64  # Intel
+./scripts/build-dmg.sh 1.0.1 arm64  # Apple Silicon
 
 # Results:
-# releases/PLAIN-v1.0.0-Intel.dmg
-# releases/PLAIN-v1.0.0-AppleSilicon.dmg
+# releases/PLAIN-v1.0.1-Intel.dmg
+# releases/PLAIN-v1.0.1-AppleSilicon.dmg
 ```
 
 **Install:** Double-click DMG, drag to Applications
@@ -108,12 +108,12 @@ sudo apt-get install -f  # Fix dependencies
 
 ```cmd
 REM First build the release
-scripts\build-release.bat 1.0.0
+scripts\build-release.bat 1.0.1
 
 REM Then create installer (requires Inno Setup installed)
 "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" scripts\plain-installer.iss
 
-REM Result: releases\PLAIN-Setup-v1.0.0.exe
+REM Result: releases\PLAIN-Setup-v1.0.1.exe
 ```
 
 **Install:** Double-click the installer

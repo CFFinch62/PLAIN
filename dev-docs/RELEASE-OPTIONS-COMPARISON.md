@@ -124,9 +124,9 @@ Quick comparison of different release strategies to help you choose.
 
 **Deliverables:**
 - All archives from Phase 1
-- `plain_1.0.0_amd64.deb`
-- `PLAIN-v1.0.0-Intel.dmg`
-- `PLAIN-Setup-v1.0.0.exe`
+- `plain_1.0.1_amd64.deb`
+- `PLAIN-v1.0.1-Intel.dmg`
+- `PLAIN-Setup-v1.0.1.exe`
 
 **Effort:** 8-12 hours (one-time setup)
 

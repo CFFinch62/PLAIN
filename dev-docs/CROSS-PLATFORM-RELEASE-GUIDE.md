@@ -55,13 +55,13 @@ Complete guide for building and distributing PLAIN across Windows, macOS, and Li
 
 **Build Command:**
 ```bash
-./scripts/build-release.sh 1.0.0
+./scripts/build-release.sh 1.0.1
 ```
 
 **Output:**
-- `releases/plain-v1.0.0-linux-amd64.tar.gz` ✅
-- `releases/plain-v1.0.0-linux-amd64.deb` (to be created)
-- `releases/plain-v1.0.0-linux-amd64.rpm` (to be created)
+- `releases/plain-v1.0.1-linux-amd64.tar.gz` ✅
+- `releases/plain_1.0.1_amd64.deb` ✅ (run `./scripts/build-deb.sh 1.0.1` afterwards)
+- `releases/plain-v1.0.1-linux-amd64.rpm` (to be created)
 
 ### 2. macOS
 
@@ -80,17 +80,17 @@ Complete guide for building and distributing PLAIN across Windows, macOS, and Li
 **Build Command:**
 ```bash
 # Intel
-GOARCH=amd64 ./scripts/build-release.sh 1.0.0
+GOARCH=amd64 ./scripts/build-release.sh 1.0.1
 
 # Apple Silicon
-GOARCH=arm64 ./scripts/build-release.sh 1.0.0
+GOARCH=arm64 ./scripts/build-release.sh 1.0.1
 ```
 
 **Output:**
-- `releases/plain-v1.0.0-darwin-amd64.tar.gz`
-- `releases/plain-v1.0.0-darwin-arm64.tar.gz`
-- `releases/PLAIN-v1.0.0-Intel.dmg` (to be created)
-- `releases/PLAIN-v1.0.0-AppleSilicon.dmg` (to be created)
+- `releases/plain-v1.0.1-darwin-amd64.tar.gz`
+- `releases/plain-v1.0.1-darwin-arm64.tar.gz`
+- `releases/PLAIN-v1.0.1-Intel.dmg` (to be created)
+- `releases/PLAIN-v1.0.1-AppleSilicon.dmg` (to be created)
 
 ### 3. Windows
 
@@ -106,12 +106,12 @@ GOARCH=arm64 ./scripts/build-release.sh 1.0.0
 
 **Build Command:**
 ```cmd
-scripts\build-release.bat 1.0.0
+scripts\build-release.bat 1.0.1
 ```
 
 **Output:**
-- `releases/plain-v1.0.0-windows-amd64.zip` ✅
-- `releases/PLAIN-Setup-v1.0.0.exe` (to be created)
+- `releases/plain-v1.0.1-windows-amd64.zip` ✅
+- `releases/PLAIN-Setup-v1.0.1.exe` (to be created)
 
 ---
 
@@ -123,7 +123,7 @@ scripts\build-release.bat 1.0.0
 
 **Structure:**
 ```
-plain_1.0.0_amd64/
+plain_1.0.1_amd64/
 ├── DEBIAN/
 │   ├── control
 │   ├── postinst
@@ -142,7 +142,7 @@ plain_1.0.0_amd64/
 │   │       └── examples/
 ```
 
-**Create Script:** `scripts/build-deb.sh` (to be created)
+**Script:** `scripts/build-deb.sh`
 
 ### Linux: RPM Package
 
@@ -162,7 +162,7 @@ plain_1.0.0_amd64/
 - README.txt
 - Applications folder symlink (for drag-and-drop install)
 
-**Create Script:** `scripts/build-dmg.sh` (to be created)
+**Script:** `scripts/build-dmg.sh`
 
 **Application Bundle Structure:**
 ```
@@ -182,7 +182,7 @@ PLAIN IDE.app/
 
 **Tool:** Inno Setup
 
-**Script:** `scripts/plain-installer.iss` (to be created)
+**Script:** `scripts/plain-installer.iss`
 
 **Features:**
 - Install to Program Files
@@ -238,7 +238,7 @@ codesign --force --sign "Developer ID Application: Your Name" plain
 codesign --force --deep --sign "Developer ID Application: Your Name" "PLAIN IDE.app"
 
 # Notarize (required for macOS 10.15+)
-xcrun notarytool submit PLAIN-v1.0.0.dmg --apple-id your@email.com --password app-specific-password --team-id TEAMID
+xcrun notarytool submit PLAIN-v1.0.1.dmg --apple-id your@email.com --password app-specific-password --team-id TEAMID
 ```
 
 ### Linux Code Signing
@@ -246,7 +246,7 @@ xcrun notarytool submit PLAIN-v1.0.0.dmg --apple-id your@email.com --password ap
 **Optional:** Use GPG to sign packages
 
 ```bash
-gpg --detach-sign --armor plain-v1.0.0-linux-amd64.tar.gz
+gpg --detach-sign --armor plain-v1.0.1-linux-amd64.tar.gz
 ```
 
 ---
@@ -262,8 +262,8 @@ gpg --detach-sign --armor plain-v1.0.0-linux-amd64.tar.gz
 - Release notes
 
 **Process:**
-1. Create Git tag: `git tag v1.0.0`
-2. Push tag: `git push origin v1.0.0`
+1. Create Git tag: `git tag v1.0.1`
+2. Push tag: `git push origin v1.0.1`
 3. Create GitHub Release
 4. Upload all platform binaries
 5. Add release notes
